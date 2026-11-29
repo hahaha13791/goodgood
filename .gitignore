@@ -1,0 +1,50 @@
+# ── 비밀 정보 (절대 커밋 금지) ──────────────────────────
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# ── Python ─────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.eggs/
+
+# 가상환경
+.venv/
+venv/
+env/
+
+# 도구 캐시
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# ── 실행 중에 생기는 데이터 ─────────────────────────────
+# 서버가 만든 DB, 로그, 생성 이미지 (각자 PC에서 다시 만들 수 있음)
+*.db
+*.sqlite3
+*.log
+logs/
+server/data/
+generated/
+
+# 데스크톱 앱 로컬 상태 (개인 설정, 받은 프레임 임시본)
+desktop/data/
+
+# ── 에디터와 OS ────────────────────────────────────────
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+.idea/
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# ── PySide6 / 빌드 도구 ────────────────────────────────
+*.spec

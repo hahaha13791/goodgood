@@ -1,0 +1,11 @@
+# 저장소 맨 위(루트)에 두는 파일입니다.
+# Windows와 다른 환경이 섞여도 줄바꿈을 LF로 통일해 "모든 줄이 바뀜" 같은 diff를 막습니다.
+* text=auto eol=lf
+
+# 이미지와 바이너리는 줄바꿈 변환을 하지 않습니다.
+*.png binary
+*.jpg binary
+*.ico binary
+*.webp binary
+*.jpeg binary
+*.gif binary

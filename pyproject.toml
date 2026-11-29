@@ -1,0 +1,48 @@
+# 저장소 맨 위(루트)에 두는 파일입니다. 규칙 설명은 kickoff/팀_컨벤션.md 를 보세요.
+
+[project]
+name = "news-visualizer"
+version = "0.1.0"
+requires-python = ">=3.12"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+indent-width = 4  # 들여쓰기는 스페이스 4칸 (탭 문자 안 씀)
+# 그림과 데모 데이터 폴더는 검사하지 않습니다.
+extend-exclude = ["demo_data", "assets", "generated"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"  # Windows에서 만든 파일도 줄바꿈을 LF로 맞춥니다.
+
+[tool.ruff.lint]
+select = [
+    "E",   # 기본 스타일 오류 (pycodestyle)
+    "W",   # 기본 스타일 경고 (pycodestyle)
+    "F",   # 확실한 버그: 안 쓰는 import, 정의 안 된 이름 등 (pyflakes)
+    "I",   # import 순서 자동 정렬 (isort)
+    "N",   # 이름 규칙: 클래스 PascalCase, 상수 UPPER_SNAKE 등 (pep8-naming)
+    "UP",  # 옛날 문법을 최신 문법으로 (pyupgrade)
+    "B",   # 실수하기 쉬운 코드 (flake8-bugbear)
+    "SIM", # 더 간단하게 쓸 수 있는 코드 (flake8-simplify)
+]
+ignore = [
+    "E501", # 줄 길이는 포매터가 맞추므로 린트에서는 따지지 않음
+    # 팀 규칙: 변수·함수·메서드·인자 이름은 camelCase. snake_case를 강요하는 검사를 끕니다.
+    "N802", # 함수 이름은 소문자여야 함
+    "N803", # 인자 이름은 소문자여야 함
+    "N806", # 함수 안 변수는 소문자여야 함
+    "N815", # 클래스 안 변수에 mixedCase 금지 (Qt 시그널 hoverStarted 등)
+    "N816", # 모듈 변수에 mixedCase 금지
+]
+
+[tool.ruff.lint.isort]
+# 우리 코드는 import 묶음의 맨 아래에 따로 모읍니다.
+known-first-party = ["desktop", "server", "image_pipeline", "shared"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# 다른 폴더에 같은 이름의 테스트 파일이 있어도 충돌하지 않게 합니다.
+addopts = "--import-mode=importlib"
