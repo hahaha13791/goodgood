@@ -1,0 +1,130 @@
+[
+  {
+    "case": "category_changed_by_c",
+    "who": "B",
+    "why": "C가 category를 바꿔 돌려줌 (받은 값 그대로여야 함)",
+    "pipeline_input": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "image_url": "shared/mock/photos/snowman.jpg"
+    },
+    "frame_meta": {
+      "id": "06a87cd6e52b2d42",
+      "category": "sports",
+      "frame_dir": "generated/frames/06a87cd6e52b2d42"
+    }
+  },
+  {
+    "case": "id_changed_by_c",
+    "who": "B",
+    "why": "C가 다른 기사 id를 돌려줌",
+    "pipeline_input": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "image_url": "shared/mock/photos/snowman.jpg"
+    },
+    "frame_meta": {
+      "id": "26ceebc646eede96",
+      "category": "life",
+      "frame_dir": "generated/frames/06a87cd6e52b2d42"
+    }
+  },
+  {
+    "case": "frames_url_guessed_from_id",
+    "who": "B",
+    "why": "재사용인데 B가 frame_dir 대신 id로 주소를 만듦 → 없는 폴더",
+    "frame_meta": {
+      "id": "185ce0df99fd6472",
+      "category": "etc",
+      "frame_dir": "generated/frames/06a87cd6e52b2d42"
+    },
+    "next_item": {
+      "id": "185ce0df99fd6472",
+      "category": "etc",
+      "object_en": "",
+      "object_type": "thing",
+      "object_candidates": [],
+      "title": "분석 AI 응답이 깨진 경우의 기사",
+      "source": "가상뉴스",
+      "published_at": "2026-11-24T09:17:00+09:00",
+      "url": "https://example.com/news/1011",
+      "summary": "",
+      "frames_url": "/frames/185ce0df99fd6472_none/"
+    }
+  },
+  {
+    "case": "next_object_differs",
+    "who": "B",
+    "why": "같은 기사인데 NextItem의 대표 사물이 C에 보낸 값과 다름",
+    "pipeline_input": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "image_url": "shared/mock/photos/snowman.jpg"
+    },
+    "next_item": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "umbrella",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow"
+      ],
+      "title": "서울 올해 첫눈 관측…평년보다 일주일 빨라",
+      "source": "예시일보",
+      "published_at": "2026-11-24T08:00:00+09:00",
+      "url": "https://example.com/news/1000",
+      "summary": "서울에 평년보다 일주일 이른 첫눈이 내렸다.",
+      "frames_url": "/frames/06a87cd6e52b2d42/"
+    }
+  },
+  {
+    "case": "regenerated_overwrites",
+    "who": "C",
+    "why": "같은 id 재생성인데 같은 폴더를 돌려줌 (새 폴더여야 함)",
+    "old_frame_meta": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "frame_dir": "generated/frames/06a87cd6e52b2d42"
+    },
+    "new_frame_meta": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "frame_dir": "generated/frames/06a87cd6e52b2d42"
+    }
+  },
+  {
+    "case": "frames_missing_one",
+    "who": "C·B",
+    "why": "frame_dir 폴더에 frame_05.png가 없음 (6장 고정)",
+    "frame_meta": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "frame_dir": "generated/frames/06a87cd6e52b2d42"
+    },
+    "files": [
+      "frame_00.png",
+      "frame_01.png",
+      "frame_02.png",
+      "frame_03.png",
+      "frame_04.png"
+    ]
+  }
+]

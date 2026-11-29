@@ -1,0 +1,120 @@
+[
+  {
+    "id": "06a87cd6e52b2d42",
+    "category": "life",
+    "object_en": "snowman",
+    "object_type": "thing",
+    "object_candidates": [
+      "snow",
+      "umbrella"
+    ],
+    "image_url": "shared/mock/photos/snowman.jpg"
+  },
+  {
+    "id": "26ceebc646eede96",
+    "category": "politics",
+    "object_en": "speaker",
+    "object_type": "person",
+    "object_candidates": [
+      "podium",
+      "microphone"
+    ],
+    "image_url": "shared/mock/photos/person_speech.jpg"
+  },
+  {
+    "id": "40830e50133f6705",
+    "category": "life",
+    "object_en": "tower",
+    "object_type": "place",
+    "object_candidates": [
+      "building",
+      "street light"
+    ],
+    "image_url": "shared/mock/photos/tower.jpg"
+  },
+  {
+    "id": "0a735f62c66dbc2f",
+    "category": "sports",
+    "object_en": "soccer ball",
+    "object_type": "thing",
+    "object_candidates": [
+      "trophy",
+      "stadium"
+    ],
+    "image_url": "shared/mock/photos/soccer_ball.jpg"
+  },
+  {
+    "id": "a5c7781906de3c6d",
+    "category": "tech",
+    "object_en": "smartphone",
+    "object_type": "thing",
+    "object_candidates": [
+      "phone",
+      "camera"
+    ],
+    "image_url": "shared/mock/photos/smartphone.jpg"
+  },
+  {
+    "id": "8d7d21242dfc8a99",
+    "category": "economy",
+    "object_en": "stock chart",
+    "object_type": "thing",
+    "object_candidates": [
+      "coin",
+      "building"
+    ],
+    "image_url": "shared/mock/photos/bar_chart.jpg"
+  },
+  {
+    "id": "9ccf09229f5bec78",
+    "category": "disaster",
+    "object_en": "seismograph",
+    "object_type": "thing",
+    "object_candidates": [
+      "house",
+      "road"
+    ],
+    "image_url": null
+  },
+  {
+    "id": "c2e7288eb84489ea",
+    "category": "entertainment",
+    "object_en": "microphone",
+    "object_type": "thing",
+    "object_candidates": [
+      "ticket",
+      "stage"
+    ],
+    "image_url": "shared/mock/photos/broken.jpg"
+  },
+  {
+    "id": "b2c14c5632d14279",
+    "category": "world",
+    "object_en": "handshake",
+    "object_type": "thing",
+    "object_candidates": [
+      "flag",
+      "podium"
+    ],
+    "image_url": "shared/mock/photos/tiny.jpg"
+  },
+  {
+    "id": "d26c62d2f0b18474",
+    "category": "society",
+    "object_en": "subway train",
+    "object_type": "thing",
+    "object_candidates": [
+      "train",
+      "station"
+    ],
+    "image_url": "https://example.com/og/not-found.jpg"
+  },
+  {
+    "id": "185ce0df99fd6472",
+    "category": "etc",
+    "object_en": "",
+    "object_type": "thing",
+    "object_candidates": [],
+    "image_url": "shared/mock/photos/snowman.jpg"
+  }
+]

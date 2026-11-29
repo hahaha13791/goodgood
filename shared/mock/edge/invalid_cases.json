@@ -1,0 +1,694 @@
+[
+  {
+    "case": "object_three_words",
+    "model": "PipelineInput",
+    "who": "B·C",
+    "why": "object_en 세 단어",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "red soccer ball",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "image_url": "shared/mock/photos/snowman.jpg"
+    }
+  },
+  {
+    "case": "object_uppercase",
+    "model": "PipelineInput",
+    "who": "B·C",
+    "why": "object_en 대문자",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "Snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "image_url": "shared/mock/photos/snowman.jpg"
+    }
+  },
+  {
+    "case": "object_korean",
+    "model": "PipelineInput",
+    "who": "B·C",
+    "why": "object_en 한국어",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "눈사람",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "image_url": "shared/mock/photos/snowman.jpg"
+    }
+  },
+  {
+    "case": "object_hyphen",
+    "model": "PipelineInput",
+    "who": "B·C",
+    "why": "object_en 하이픈",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "t-shirt",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "image_url": "shared/mock/photos/snowman.jpg"
+    }
+  },
+  {
+    "case": "object_digit",
+    "model": "PipelineInput",
+    "who": "B·C",
+    "why": "object_en 숫자",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "5g phone",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "image_url": "shared/mock/photos/snowman.jpg"
+    }
+  },
+  {
+    "case": "object_double_space",
+    "model": "PipelineInput",
+    "who": "B·C",
+    "why": "object_en 띄어쓰기 두 번",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "soccer  ball",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "image_url": "shared/mock/photos/snowman.jpg"
+    }
+  },
+  {
+    "case": "object_trailing_space",
+    "model": "PipelineInput",
+    "who": "B·C",
+    "why": "object_en 끝 공백",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "snowman ",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "image_url": "shared/mock/photos/snowman.jpg"
+    }
+  },
+  {
+    "case": "object_null",
+    "model": "PipelineInput",
+    "who": "B·C",
+    "why": "object_en null (없으면 빈 문자열)",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": null,
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "image_url": "shared/mock/photos/snowman.jpg"
+    }
+  },
+  {
+    "case": "candidate_same_as_object",
+    "model": "PipelineInput",
+    "who": "B·C",
+    "why": "후보에 object_en과 같은 값",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snowman"
+      ],
+      "image_url": "shared/mock/photos/snowman.jpg"
+    }
+  },
+  {
+    "case": "candidate_duplicate",
+    "model": "PipelineInput",
+    "who": "B·C",
+    "why": "후보끼리 중복",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "snow"
+      ],
+      "image_url": "shared/mock/photos/snowman.jpg"
+    }
+  },
+  {
+    "case": "candidate_too_many",
+    "model": "PipelineInput",
+    "who": "B·C",
+    "why": "후보 4개 (최대 3개)",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "ice",
+        "umbrella",
+        "cloud"
+      ],
+      "image_url": "shared/mock/photos/snowman.jpg"
+    }
+  },
+  {
+    "case": "candidate_three_words",
+    "model": "PipelineInput",
+    "who": "B·C",
+    "why": "후보 세 단어",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "red soccer ball"
+      ],
+      "image_url": "shared/mock/photos/snowman.jpg"
+    }
+  },
+  {
+    "case": "candidate_not_list",
+    "model": "PipelineInput",
+    "who": "B·C",
+    "why": "후보가 목록이 아님",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": "snow",
+      "image_url": "shared/mock/photos/snowman.jpg"
+    }
+  },
+  {
+    "case": "category_unknown",
+    "model": "PipelineInput",
+    "who": "B·C",
+    "why": "10개에 없는 카테고리",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "weather",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "image_url": "shared/mock/photos/snowman.jpg"
+    }
+  },
+  {
+    "case": "category_korean",
+    "model": "PipelineInput",
+    "who": "B·C",
+    "why": "카테고리 한국어",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "생활",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "image_url": "shared/mock/photos/snowman.jpg"
+    }
+  },
+  {
+    "case": "category_uppercase",
+    "model": "PipelineInput",
+    "who": "B·C",
+    "why": "카테고리 대문자",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "LIFE",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "image_url": "shared/mock/photos/snowman.jpg"
+    }
+  },
+  {
+    "case": "object_type_unknown",
+    "model": "PipelineInput",
+    "who": "B·C",
+    "why": "thing/person/place 밖",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "animal",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "image_url": "shared/mock/photos/snowman.jpg"
+    }
+  },
+  {
+    "case": "id_short",
+    "model": "PipelineInput",
+    "who": "B·C",
+    "why": "id 16자 아님",
+    "payload": {
+      "id": "123",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "image_url": "shared/mock/photos/snowman.jpg"
+    }
+  },
+  {
+    "case": "id_uppercase",
+    "model": "PipelineInput",
+    "who": "B·C",
+    "why": "id 대문자 16진수",
+    "payload": {
+      "id": "06A87CD6E52B2D42",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "image_url": "shared/mock/photos/snowman.jpg"
+    }
+  },
+  {
+    "case": "id_17_chars",
+    "model": "PipelineInput",
+    "who": "B·C",
+    "why": "id 17자",
+    "payload": {
+      "id": "06a87cd6e52b2d420",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "image_url": "shared/mock/photos/snowman.jpg"
+    }
+  },
+  {
+    "case": "id_missing",
+    "model": "PipelineInput",
+    "who": "B·C",
+    "why": "id 없음",
+    "payload": {
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "image_url": "shared/mock/photos/snowman.jpg"
+    }
+  },
+  {
+    "case": "category_missing",
+    "model": "PipelineInput",
+    "who": "B·C",
+    "why": "category 없음",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "image_url": "shared/mock/photos/snowman.jpg"
+    }
+  },
+  {
+    "case": "image_url_number",
+    "model": "PipelineInput",
+    "who": "B·C",
+    "why": "image_url이 숫자",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "image_url": 123
+    }
+  },
+  {
+    "case": "frame_dir_absolute",
+    "model": "FrameMeta",
+    "who": "C·B",
+    "why": "절대 경로",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "frame_dir": "C:/temp/x"
+    }
+  },
+  {
+    "case": "frame_dir_root_slash",
+    "model": "FrameMeta",
+    "who": "C·B",
+    "why": "맨 앞 / (저장소 기준 아님)",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "frame_dir": "/generated/frames/x"
+    }
+  },
+  {
+    "case": "frame_dir_traversal",
+    "model": "FrameMeta",
+    "who": "C·B",
+    "why": "../ 로 밖으로 나감",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "frame_dir": "generated/frames/../escape"
+    }
+  },
+  {
+    "case": "frame_dir_outside",
+    "model": "FrameMeta",
+    "who": "C·B",
+    "why": "generated/frames/ 밖",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "frame_dir": "generated/other/x"
+    }
+  },
+  {
+    "case": "frame_dir_mock_path",
+    "model": "FrameMeta",
+    "who": "C·B",
+    "why": "목업 폴더 경로를 그대로 씀",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "frame_dir": "shared/mock/frames/06a87cd6e52b2d42"
+    }
+  },
+  {
+    "case": "frame_dir_missing",
+    "model": "FrameMeta",
+    "who": "C·B",
+    "why": "frame_dir 없음",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life"
+    }
+  },
+  {
+    "case": "frame_category_unknown",
+    "model": "FrameMeta",
+    "who": "C·B",
+    "why": "카테고리 10개 밖",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "weather",
+      "frame_dir": "generated/frames/06a87cd6e52b2d42"
+    }
+  },
+  {
+    "case": "frame_id_bad",
+    "model": "FrameMeta",
+    "who": "C·B",
+    "why": "id 형식 아님",
+    "payload": {
+      "id": "not-an-id",
+      "category": "life",
+      "frame_dir": "generated/frames/06a87cd6e52b2d42"
+    }
+  },
+  {
+    "case": "next_title_missing",
+    "model": "NextItem",
+    "who": "A",
+    "why": "title 없음",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "source": "예시일보",
+      "published_at": "2026-11-24T08:00:00+09:00",
+      "url": "https://example.com/news/1000",
+      "summary": "서울에 평년보다 일주일 이른 첫눈이 내렸다.",
+      "frames_url": "/frames/06a87cd6e52b2d42/"
+    }
+  },
+  {
+    "case": "next_title_null",
+    "model": "NextItem",
+    "who": "A",
+    "why": "title null",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "title": null,
+      "source": "예시일보",
+      "published_at": "2026-11-24T08:00:00+09:00",
+      "url": "https://example.com/news/1000",
+      "summary": "서울에 평년보다 일주일 이른 첫눈이 내렸다.",
+      "frames_url": "/frames/06a87cd6e52b2d42/"
+    }
+  },
+  {
+    "case": "next_url_missing",
+    "model": "NextItem",
+    "who": "A",
+    "why": "url 없음",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "title": "서울 올해 첫눈 관측…평년보다 일주일 빨라",
+      "source": "예시일보",
+      "published_at": "2026-11-24T08:00:00+09:00",
+      "summary": "서울에 평년보다 일주일 이른 첫눈이 내렸다.",
+      "frames_url": "/frames/06a87cd6e52b2d42/"
+    }
+  },
+  {
+    "case": "next_frames_url_missing",
+    "model": "NextItem",
+    "who": "A",
+    "why": "frames_url 없음",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "title": "서울 올해 첫눈 관측…평년보다 일주일 빨라",
+      "source": "예시일보",
+      "published_at": "2026-11-24T08:00:00+09:00",
+      "url": "https://example.com/news/1000",
+      "summary": "서울에 평년보다 일주일 이른 첫눈이 내렸다."
+    }
+  },
+  {
+    "case": "next_summary_null",
+    "model": "NextItem",
+    "who": "A",
+    "why": "summary null (없으면 빈 문자열)",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "title": "서울 올해 첫눈 관측…평년보다 일주일 빨라",
+      "source": "예시일보",
+      "published_at": "2026-11-24T08:00:00+09:00",
+      "url": "https://example.com/news/1000",
+      "summary": null,
+      "frames_url": "/frames/06a87cd6e52b2d42/"
+    }
+  },
+  {
+    "case": "next_category_unknown",
+    "model": "NextItem",
+    "who": "A",
+    "why": "카테고리 10개 밖",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "weather",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "title": "서울 올해 첫눈 관측…평년보다 일주일 빨라",
+      "source": "예시일보",
+      "published_at": "2026-11-24T08:00:00+09:00",
+      "url": "https://example.com/news/1000",
+      "summary": "서울에 평년보다 일주일 이른 첫눈이 내렸다.",
+      "frames_url": "/frames/06a87cd6e52b2d42/"
+    }
+  },
+  {
+    "case": "next_id_bad",
+    "model": "NextItem",
+    "who": "A",
+    "why": "id 8자",
+    "payload": {
+      "id": "06a87cd6",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "title": "서울 올해 첫눈 관측…평년보다 일주일 빨라",
+      "source": "예시일보",
+      "published_at": "2026-11-24T08:00:00+09:00",
+      "url": "https://example.com/news/1000",
+      "summary": "서울에 평년보다 일주일 이른 첫눈이 내렸다.",
+      "frames_url": "/frames/06a87cd6e52b2d42/"
+    }
+  },
+  {
+    "case": "event_unknown",
+    "model": "EventIn",
+    "who": "A·B",
+    "why": "shown/opened 밖",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "event": "closed"
+    }
+  },
+  {
+    "case": "event_uppercase",
+    "model": "EventIn",
+    "who": "A·B",
+    "why": "대문자",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "event": "SHOWN"
+    }
+  },
+  {
+    "case": "event_missing",
+    "model": "EventIn",
+    "who": "A·B",
+    "why": "event 없음",
+    "payload": {
+      "id": "06a87cd6e52b2d42"
+    }
+  },
+  {
+    "case": "event_id_bad",
+    "model": "EventIn",
+    "who": "A·B",
+    "why": "id 형식 아님",
+    "payload": {
+      "id": "abc",
+      "event": "shown"
+    }
+  },
+  {
+    "case": "health_ok_missing",
+    "model": "Health",
+    "who": "A",
+    "why": "ok 없음",
+    "payload": {
+      "last_collected_at": null
+    }
+  },
+  {
+    "case": "health_ok_null",
+    "model": "Health",
+    "who": "A",
+    "why": "ok null",
+    "payload": {
+      "ok": null,
+      "last_collected_at": null
+    }
+  },
+  {
+    "case": "health_ok_word",
+    "model": "Health",
+    "who": "A",
+    "why": "ok가 bool로 못 바꾸는 문자열",
+    "payload": {
+      "ok": "maybe",
+      "last_collected_at": null
+    }
+  }
+]
