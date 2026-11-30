@@ -11,18 +11,30 @@ import argparse
 import json
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from pathlib import Path
 
 from PIL import Image
 
 from image_pipeline.config import ASSETS_DIR
+from image_pipeline.context import Deadline, StageContext
 from image_pipeline.processors import ai_image, placeholder
 from image_pipeline.record import DEBUG_DIR, FailReason, Record, Source, writeRecord
 from shared.config import FRAMES_DIR
-from shared.schemas import FRAME_COUNT, FRAME_SIZE_PX, FrameMeta, PipelineInput
+from shared.schemas import (
+    FRAME_COUNT,
+    FRAME_SIZE_PX,
+    GENERATE_TIMEOUT_SEC,
+    FrameMeta,
+    PipelineInput,
+)
 from shared.schemas.frames import FRAMES_PREFIX
 
 logger = logging.getLogger(__name__)
+
+# 기본 그림을 읽고 저장하는 데 남겨 두는 시간. 사진·AI 경로는 나머지 시간 안에 끝나야 한다.
+SAVE_RESERVE_SEC = 5
 
 
 class StageError(Exception):
@@ -39,23 +51,60 @@ def generate(
     """기사 한 건의 플립북 프레임을 만들고 결과를 돌려준다. 예외를 내지 않는다."""
     startTime = time.monotonic()
     record = Record(id=pipelineInput.id, source="default")
+    folderName, frameDir = _newFrameDir(framesDir, pipelineInput.id)
+    context = StageContext(
+        pipelineInput=pipelineInput,
+        deadline=Deadline(GENERATE_TIMEOUT_SEC - SAVE_RESERVE_SEC),
+        debugDir=debugDir / folderName,
+    )
 
-    frames = _tryPath("photo", _makeFromPhoto, pipelineInput, record)
-    if frames is None:
-        frames = _tryPath("ai", _makeFromAi, pipelineInput, record)
+    frames = _runWithDeadline(context, record)
     if frames is None:
         frames = _loadDefaultFrames(pipelineInput)
 
-    meta = _save(pipelineInput, framesDir, frames)
+    meta = _save(pipelineInput, folderName, frameDir, frames)
     record.elapsed_sec = round(time.monotonic() - startTime, 2)
-    writeRecord(record, Path(meta.frame_dir).name, debugDir)
+    writeRecord(record, folderName, debugDir)
     return meta
 
 
-def _tryPath(source: Source, makeFrames, pipelineInput: PipelineInput, record: Record):
-    """사진·AI 경로 하나를 시도한다. 실패하면 이유를 기록하고 None."""
+def _runWithDeadline(context: StageContext, record: Record) -> list[Image.Image] | None:
+    """사진 → AI 경로를 시간 예산 안에서 돌린다. 시간이 넘으면 기다리지 않고 None."""
+
+    # 주의: 작업 스레드는 자기 기록(attemptRecord)에만 쓴다. 시간이 넘은 뒤에 스레드가 끝나도
+    # 이미 저장한 기록·프레임을 건드리지 않게 하려는 것.
+    attemptRecord = Record(id=record.id, source="default")
+
+    def attempt() -> list[Image.Image] | None:
+        frames = _tryPath("photo", _makeFromPhoto, context, attemptRecord)
+        if frames is None and not context.deadline.expired():
+            frames = _tryPath("ai", _makeFromAi, context, attemptRecord)
+        return frames
+
+    executor = ThreadPoolExecutor(max_workers=1)
+    future = executor.submit(attempt)
     try:
-        frames = makeFrames(pipelineInput)
+        frames = future.result(timeout=max(context.deadline.remaining(), 0))
+    except FutureTimeout:
+        logger.warning("%s 시간 초과, 기본 그림으로", context.pipelineInput.id)
+        record.photo_error = attemptRecord.photo_error or "timeout"
+        record.ai_error = attemptRecord.ai_error or (
+            "timeout" if attemptRecord.photo_error else None
+        )
+        return None
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
+    record.source = attemptRecord.source
+    record.photo_error = attemptRecord.photo_error
+    record.ai_error = attemptRecord.ai_error
+    return frames
+
+
+def _tryPath(source: Source, makeFrames, context: StageContext, record: Record):
+    """사진·AI 경로 하나를 시도한다. 실패하면 이유를 기록하고 None."""
+    pipelineInput = context.pipelineInput
+    try:
+        frames = makeFrames(context)
     except StageError as error:
         reason: FailReason = error.reason
         logger.info("%s %s 실패: %s", pipelineInput.id, source, error)
@@ -72,16 +121,18 @@ def _tryPath(source: Source, makeFrames, pipelineInput: PipelineInput, record: R
     return None
 
 
-def _makeFromPhoto(pipelineInput: PipelineInput) -> list[Image.Image]:
+def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
     """사진 → 배경 제거 → 선 → SVG → 스타일 → 프레임 → PNG. 아직 단계가 없다."""
+    pipelineInput = context.pipelineInput
     if not pipelineInput.image_url:
         raise StageError("no_image", "image_url 없음")
     # 주의: 배경 제거부터 렌더링까지의 단계는 아직 없다. P6에서 여기에 연결한다.
     raise StageError("internal", "사진 파이프라인 단계가 아직 없음")
 
 
-def _makeFromAi(pipelineInput: PipelineInput) -> list[Image.Image]:
+def _makeFromAi(context: StageContext) -> list[Image.Image]:
     """AI가 만든 사진을 기사 사진과 같은 파이프라인에 넣는다. 아직 단계가 없다."""
+    pipelineInput = context.pipelineInput
     objectName = pipelineInput.object_en or next(iter(pipelineInput.object_candidates), "")
     if not objectName:
         raise StageError("no_image", "그릴 사물 이름 없음")
@@ -106,9 +157,10 @@ def _loadDefaultFrames(pipelineInput: PipelineInput) -> list[Image.Image]:
         return placeholder.drawFrames(pipelineInput.category, FRAME_COUNT)
 
 
-def _save(pipelineInput: PipelineInput, framesDir: Path, frames: list[Image.Image]) -> FrameMeta:
-    """프레임 6장과 meta.json을 쓰고 FrameMeta를 돌려준다."""
-    folderName, frameDir = _newFrameDir(framesDir, pipelineInput.id)
+def _save(
+    pipelineInput: PipelineInput, folderName: str, frameDir: Path, frames: list[Image.Image]
+) -> FrameMeta:
+    """새 폴더에 프레임 6장과 meta.json을 쓰고 FrameMeta를 돌려준다."""
     meta = FrameMeta(
         id=pipelineInput.id,
         category=pipelineInput.category,  # 받은 값 그대로

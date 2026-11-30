@@ -1,11 +1,12 @@
 """generate()가 FrameMeta 세 칸을 돌려주고 프레임 6장을 만드는지 확인한다."""
 
 import json
+import time
 
 import pytest
 from PIL import Image
 
-from image_pipeline import generate
+from image_pipeline import generate, generator
 from shared.mock import MOCK_DIR
 from shared.schemas import FRAME_SIZE_PX, FrameMeta, PipelineInput
 
@@ -51,3 +52,34 @@ def test_regenerate_makes_new_folder_and_keeps_old(tmp_path):
     assert first.frame_dir == f"generated/frames/{pipelineInput.id}"
     assert second.frame_dir == f"generated/frames/{pipelineInput.id}_2"
     assert (firstFrame.stat().st_mtime_ns, firstFrame.read_bytes()) == before
+
+
+def test_slow_stage_falls_back_within_deadline(tmp_path, monkeypatch):
+    def slowPhoto(context):
+        time.sleep(3)
+        raise generator.StageError("internal", "늦게 끝난 단계")
+
+    monkeypatch.setattr(generator, "GENERATE_TIMEOUT_SEC", 1.5)
+    monkeypatch.setattr(generator, "SAVE_RESERVE_SEC", 0.5)
+    monkeypatch.setattr(generator, "_makeFromPhoto", slowPhoto)
+    pipelineInput = loadPipelineInputs()[0]
+
+    startTime = time.monotonic()
+    meta = generate(pipelineInput, framesDir=tmp_path / "frames", debugDir=tmp_path / "debug")
+
+    assert time.monotonic() - startTime < 1.5
+    record = json.loads((tmp_path / "debug" / meta.id / "result.json").read_text(encoding="utf-8"))
+    assert record["source"] == "default"
+    assert record["photo_error"] == "timeout"
+
+
+def test_stage_can_save_debug_images(tmp_path, monkeypatch):
+    def photoWithDebug(context):
+        context.saveDebug("input", Image.new("RGB", (8, 8)))
+        raise generator.StageError("bad_image")
+
+    monkeypatch.setattr(generator, "_makeFromPhoto", photoWithDebug)
+    meta = generate(
+        loadPipelineInputs()[0], framesDir=tmp_path / "frames", debugDir=tmp_path / "debug"
+    )
+    assert (tmp_path / "debug" / meta.id / "01_input.png").is_file()
