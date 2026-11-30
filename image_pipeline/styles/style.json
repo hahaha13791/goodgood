@@ -1,0 +1,18 @@
+{
+  "line_width_px": 6,
+  "border_width_px": 8,
+  "border_color": "#ffffff",
+  "padding_px": 24,
+  "category_colors": {
+    "politics": "#4a6fd9",
+    "economy": "#2e9e6b",
+    "society": "#d9874a",
+    "world": "#3fa7c4",
+    "tech": "#7b5cd6",
+    "entertainment": "#d94a8c",
+    "sports": "#3cb043",
+    "life": "#e0b030",
+    "disaster": "#d94a4a",
+    "etc": "#8a8f98"
+  }
+}

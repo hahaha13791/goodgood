@@ -1,0 +1,9 @@
+{
+  "photo_timeout_sec": 10,
+  "max_photo_mb": 10,
+  "min_photo_px": 200,
+  "min_quality": 0.5,
+  "rembg_model": "isnet-general-use",
+  "edge_sigma": 0.33,
+  "min_contour_length_px": 20
+}
