@@ -99,15 +99,19 @@ def checkPhoto(photo: Image.Image) -> None:
         raise StageError("bad_image", f"너무 길쭉한 이미지: {photo.width}x{photo.height}")
 
     # 주의: NEAREST로 줄인다. 부드럽게 줄이면 경계에 없던 중간색이 생겨서
-    # 두세 가지 색뿐인 로고도 색이 많은 사진처럼 보인다.
+    # 두세 가지 색뿐인 로고도 색이 많은 사진처럼 보인다. 원본에 이미 중간색이 있으면
+    # (가장자리를 부드럽게 처리한 로고, JPEG 로고) 이 방법으로도 소용없다.
     thumb = _toRgb(photo).resize((CHECK_THUMB_PX, CHECK_THUMB_PX), Image.Resampling.NEAREST)
     pixels = np.asarray(thumb).astype(np.int16)
 
-    # 흑백 사진은 R·G·B 값이 거의 같다.
-    colorSpread = float((pixels.max(axis=2) - pixels.min(axis=2)).mean())
-    if colorSpread < config["min_color_spread"]:
-        raise StageError("bad_image", f"흑백 사진: 채널 차이 {colorSpread:.1f}")
+    # 흑백 사진은 R·G·B 값이 거의 같다. 채널 차이의 평균을 보면 회색·흰 배경이 넓고
+    # 컬러 대상이 작은 사진도 흑백처럼 보여서, 색이 뚜렷한 픽셀이 얼마나 있는지를 본다.
+    colorSpread = pixels.max(axis=2) - pixels.min(axis=2)
+    colorPixelRatio = float((colorSpread >= config["color_pixel_spread"]).mean())
+    if colorPixelRatio < config["min_color_pixel_ratio"]:
+        raise StageError("bad_image", f"흑백 사진: 색 있는 픽셀 {colorPixelRatio:.1%}")
 
+    # TODO(#45): 가장자리가 부드러운 로고와 JPEG 로고는 색 개수로 못 거른다. 품질 검사에서 다시 본다.
     uniqueColors = len(np.unique(pixels.reshape(-1, 3), axis=0))
     if uniqueColors < config["min_unique_colors"]:
         raise StageError("bad_image", f"로고 같은 이미지: 색 {uniqueColors}가지")

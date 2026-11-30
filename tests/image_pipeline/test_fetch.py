@@ -637,6 +637,34 @@ def test_generate_records_bad_image(photoName, tmp_path):
     assert not (recordDir / "01_input.png").exists()  # 걸러진 사진은 저장하지 않는다
 
 
+def test_check_passes_small_color_subject_on_gray_background():
+    """회색 배경이 넓고 컬러 대상이 작은(사진 넓이 5%) 사진은 흑백이 아니다."""
+    background = Image.new("RGB", (640, 480), (245, 245, 245))
+    subject = fetch.fetchPhoto(SNOWMAN_PATH, TIMEOUT_SEC).resize((160, 120))
+    background.paste(subject, (240, 180))
+    buffer = io.BytesIO()
+    background.save(buffer, format="JPEG", quality=85)
+
+    fetch.checkPhoto(fetch.decodePhoto(buffer.getvalue()))  # 예외가 없어야 한다
+
+
+def makeSmoothLogo() -> Image.Image:
+    """makeLogo와 같은 모양을 4배로 그려 줄인 것. 실제 로고 PNG처럼 가장자리에 중간색이 있다."""
+    big = Image.new("RGB", (2400, 1600), "white")
+    draw = ImageDraw.Draw(big)
+    draw.ellipse((600, 320, 1800, 1280), fill=(220, 30, 40))
+    draw.rectangle((1000, 680, 1400, 920), fill=(20, 20, 120))
+    return big.resize((600, 400), Image.Resampling.LANCZOS)
+
+
+@pytest.mark.xfail(
+    reason="가장자리가 부드러운 로고는 색 개수로 못 거름. 품질 검사(#45)에서 다룸", strict=True
+)
+def test_check_rejects_smooth_logo():
+    with pytest.raises(StageError):
+        fetch.checkPhoto(makeSmoothLogo())
+
+
 def test_check_rejects_banner():
     banner = fetch.fetchPhoto(SNOWMAN_PATH, TIMEOUT_SEC).resize((1000, 200))  # 5:1
 
@@ -666,6 +694,19 @@ def test_check_rejects_16bit_grayscale_without_crash():
         fetch.checkPhoto(photo)
 
     assert errorInfo.value.reason == "bad_image"
+
+
+@pytest.mark.parametrize("photoName", GOOD_PHOTO_NAMES)
+def test_generate_saves_input_for_every_sample(photoName, tmp_path):
+    """#21 기준: 샘플 사진이 모두 01_input.png로 저장된다."""
+    pipelineInput = loadMockInput(photoName)
+
+    meta = generate(pipelineInput, framesDir=tmp_path / "frames", debugDir=tmp_path / "debug")
+
+    recordDir = tmp_path / "debug" / meta.id
+    assert (recordDir / "01_input.png").is_file()
+    record = json.loads((recordDir / "result.json").read_text(encoding="utf-8"))
+    assert record["photo_error"] == "internal"  # 사진은 통과, 뒷단계가 아직 없어서 멈춤
 
 
 def test_generate_rejects_logo_before_prepare(tmp_path, monkeypatch):
