@@ -1,6 +1,7 @@
 """사진 받기(fetch.py): 저장소 경로 읽기, 내려받기, 받지 않는 주소 거르기."""
 
 import functools
+import io
 import ipaddress
 import json
 import threading
@@ -9,7 +10,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageEnhance
 
 from image_pipeline import generate, generator
 from image_pipeline.context import StageError
@@ -483,6 +484,36 @@ def test_prepare_handles_all_black_photo():
     assert prepared.mode == "RGB"
 
 
+def test_prepare_brightens_darkened_real_photo():
+    original = Image.open(PHOTOS_DIR / "snowman.jpg").convert("RGB")
+    dark = ImageEnhance.Brightness(original).enhance(0.2)  # 평균 밝기 약 39
+
+    prepared = fetch.preparePhoto(dark)
+
+    darkGray = np.asarray(dark.convert("L"), dtype=float)
+    preparedGray = np.asarray(prepared.convert("L"), dtype=float)
+    originalGray = np.asarray(original.convert("L"), dtype=float)
+    assert preparedGray.mean() > darkGray.mean() + 30  # 대상이 보일 만큼 밝아졌다
+    # 밝기만 올렸고 모양은 그대로다 (원본과 밝기 분포가 거의 같은 모양)
+    assert np.corrcoef(preparedGray.ravel(), originalGray.ravel())[0, 1] > 0.9
+
+
+def test_real_jpeg_with_exif_rotation_stands_upright():
+    """휴대폰처럼 회전 정보가 든 실제 JPEG 파일 바이트로 받기 → 거르기 → 보정을 돌린다."""
+    landscape = Image.open(PHOTOS_DIR / "snowman.jpg").convert("RGB").resize((400, 300))
+    exif = Image.Exif()
+    exif[EXIF_ORIENTATION] = ROTATED_90
+    buffer = io.BytesIO()
+    landscape.save(buffer, format="JPEG", exif=exif.tobytes())
+
+    photo = fetch.decodePhoto(buffer.getvalue())
+    fetch.checkPhoto(photo)
+    prepared = fetch.preparePhoto(photo)
+
+    assert photo.size == (400, 300)  # 파일에 저장된 그대로는 가로
+    assert prepared.size == (300, 400)  # 회전 정보대로 세움
+
+
 def test_generate_saves_prepared_input(tmp_path, monkeypatch):
     bigPhoto = Image.open(PHOTOS_DIR / "snowman.jpg").resize((3000, 1500))
     monkeypatch.setattr(fetch, "fetchPhoto", lambda imageUrl, timeoutSec: bigPhoto)
@@ -500,7 +531,9 @@ def test_slow_download_stops_before_prepare(tmp_path, monkeypatch):
 
     def slowFetch(imageUrl, timeoutSec):
         time.sleep(0.5)  # 시간 예산(0.3초)을 넘긴다
-        return makeGradient(640, 480, 100, 200)
+        # 주의: 컬러 사진이어야 한다. 회색 사진은 시간과 상관없이 흑백 거르기에서 먼저 걸려서,
+        # checkTime 줄이 없어도 이 테스트가 통과해 버린다.
+        return Image.open(PHOTOS_DIR / "snowman.jpg").convert("RGB")
 
     monkeypatch.setattr(generator, "GENERATE_TIMEOUT_SEC", 0.5)
     monkeypatch.setattr(generator, "SAVE_RESERVE_SEC", 0.2)
