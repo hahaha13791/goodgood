@@ -51,6 +51,18 @@ def opaqueColors(image: Image.Image) -> set[tuple[int, int, int]]:
     return {tuple(int(v) for v in color) for color in pixels[pixels[..., 3] == 255][:, :3]}
 
 
+def maskImage(mask: np.ndarray) -> Image.Image:
+    """마스크(0/1)를 정리 단계 결과 모양의 RGBA로."""
+    image = Image.new("RGBA", (mask.shape[1], mask.shape[0]), (200, 60, 40, 255))
+    image.putalpha(Image.fromarray(mask.astype(np.uint8) * 255, "L"))
+    return image
+
+
+def outlineLength(mask: np.ndarray) -> float:
+    contours, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    return sum(cv2.arcLength(contour, True) for contour in contours)
+
+
 # ── 한 가지 색으로 채우기 (#71)
 
 
@@ -120,3 +132,88 @@ def test_real_person_photo_becomes_silhouette(realRembg):
     count, _, stats, _ = cv2.connectedComponentsWithStats(small, connectivity=8)
     assert count - 1 == 1
     assert stats[1, cv2.CC_STAT_HEIGHT] > stats[1, cv2.CC_STAT_WIDTH]
+
+
+# ── 가장자리 다듬기 (#72)
+
+
+def makeJaggedMask() -> np.ndarray:
+    """사각형 대상의 오른쪽에 1px 잔털, 옆에 떨어진 점 몇 개."""
+    mask = np.zeros((400, 400), np.uint8)
+    mask[50:350, 100:300] = 1
+    for row in range(60, 340, 10):
+        mask[row, 300:306] = 1  # 잔털: 1px 두께, 6px 길이
+    mask[20:22, 320:322] = 1  # 떨어진 점
+    mask[380:382, 50:52] = 1
+    return mask
+
+
+def test_smoothing_removes_spurs_and_specks():
+    silhouette = opaqueMask(cutout.makeSilhouette(maskImage(makeJaggedMask())))
+
+    assert silhouette[:, 303:].sum() == 0  # 잔털과 오른쪽 점이 사라짐
+    assert silhouette[370:, :].sum() == 0  # 아래쪽 점도 사라짐
+
+
+def test_smoothing_keeps_area_and_shortens_outline():
+    jagged = makeJaggedMask()
+
+    silhouette = opaqueMask(cutout.makeSilhouette(maskImage(jagged)))
+
+    rectArea = 300 * 200
+    assert abs(int(silhouette.sum()) - rectArea) < rectArea * 0.03
+    assert outlineLength(silhouette) < outlineLength(jagged)
+
+
+def test_head_on_thin_neck_is_kept():
+    mask = np.zeros((300, 300), np.uint8)
+    mask[150:290, 70:230] = 1  # 몸
+    mask[40:130, 110:190] = 1  # 머리
+    mask[130:150, 149:152] = 1  # 3px 목: 다듬으면 끊긴다
+
+    silhouette = opaqueMask(cutout.makeSilhouette(maskImage(mask)))
+
+    assert silhouette[40:130, 110:190].mean() > 0.9  # 머리가 남음
+    assert silhouette[150:290, 70:230].mean() > 0.9  # 몸도 남음
+
+
+def makeRaisedArms(sizePx: int) -> np.ndarray:
+    """두 팔을 든 사람 모양. 팔 두께는 그림 한 변의 4%."""
+    mask = np.zeros((sizePx, sizePx), np.uint8)
+    unit = sizePx / 100
+    cv2.rectangle(mask, (int(35 * unit), int(40 * unit)), (int(65 * unit), int(95 * unit)), 1, -1)
+    cv2.circle(mask, (int(50 * unit), int(28 * unit)), int(10 * unit), 1, -1)
+    armPx = max(1, round(4 * unit))
+    cv2.line(mask, (int(36 * unit), int(45 * unit)), (int(15 * unit), int(10 * unit)), 1, armPx)
+    cv2.line(mask, (int(64 * unit), int(45 * unit)), (int(85 * unit), int(10 * unit)), 1, armPx)
+    return mask
+
+
+@pytest.mark.parametrize("sizePx", [96, 240, 960])
+def test_thin_arms_survive_at_any_photo_size(sizePx):
+    """다듬는 크기는 프레임(256px) 기준이라, 사진 크기가 달라도 같은 자세는 같은 모양으로 남는다."""
+    mask = makeRaisedArms(sizePx)
+    armArea = mask[: int(sizePx * 0.3), :].astype(bool)  # 머리 위쪽: 팔 끝부분
+
+    silhouette = opaqueMask(cutout.makeSilhouette(maskImage(mask)))
+
+    assert silhouette[: int(sizePx * 0.3), :][armArea[: int(sizePx * 0.3), :]].mean() > 0.9
+
+
+def test_thin_subject_is_not_erased():
+    mask = np.zeros((300, 300), np.uint8)
+    mask[50:250, 148:151] = 1  # 3px 두께 막대: 다듬기 크기보다 가늘다
+
+    silhouette = opaqueMask(cutout.makeSilhouette(maskImage(mask)))
+
+    assert silhouette.sum() == mask.sum()  # 다 지워지는 대신 원래 모양을 그대로 씀
+
+
+def test_smoothing_can_be_turned_off(monkeypatch):
+    config = {**cutout.loadPipelineConfig(), "silhouette_smooth_px": 0}
+    monkeypatch.setattr(cutout, "loadPipelineConfig", lambda: config)
+    jagged = makeJaggedMask()
+
+    silhouette = opaqueMask(cutout.makeSilhouette(maskImage(jagged)))
+
+    assert (silhouette == jagged.astype(bool)).all()

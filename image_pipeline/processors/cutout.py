@@ -12,12 +12,19 @@ from PIL import Image, ImageColor
 
 from image_pipeline.config import loadPipelineConfig, loadStyle
 from image_pipeline.context import StageError
+from shared.schemas import FRAME_SIZE_PX
 
 logger = logging.getLogger(__name__)
 
 _sessionLock = threading.Lock()
 _session = None
 _hasLoggedMissingModel = False
+
+# 실루엣을 다듬다 떨어져 나온 조각 중, 전체 넓이의 이 비율보다 작은 것만 버린다.
+# 가장 큰 덩어리만 남기면 가는 목이 끊겼을 때 머리가 통째로 사라진다.
+MIN_SILHOUETTE_PIECE_RATIO = 0.02
+# 다듬은 뒤 넓이가 이 비율보다 많이 줄면(팔·다리가 지워진 것) 다듬기 전 모양을 쓴다.
+MAX_SMOOTH_AREA_LOSS = 0.1
 
 
 def findModelFile() -> str | None:
@@ -165,7 +172,7 @@ def _runRembg(photo: Image.Image, session) -> Image.Image:
 def makeSilhouette(cleanImage: Image.Image) -> Image.Image:
     """인물(object_type=person)은 대상 안을 한 가지 색으로 채워 얼굴 세부를 지운다.
 
-    cleanCutout 결과(대상은 불투명, 나머지는 투명)를 받는다.
+    cleanCutout 결과(대상은 불투명, 나머지는 투명)를 받는다. 가장자리 잔털은 다듬는다.
     색은 style.json의 silhouette_color. 색 설정이 잘못되면 StageError(internal).
     결과의 투명한 곳은 cleanCutout처럼 (0, 0, 0, 0)이다.
     """
@@ -175,6 +182,31 @@ def makeSilhouette(cleanImage: Image.Image) -> Image.Image:
     except (ValueError, TypeError) as error:
         raise StageError("internal", f"실루엣 색 설정이 잘못됨: {colorText!r}") from error
     mask = (np.asarray(cleanImage.convert("RGBA").getchannel("A")) >= 128).astype(np.uint8)
+    smoothPx = loadPipelineConfig()["silhouette_smooth_px"]
+    if smoothPx > 0:
+        # 설정값은 최종 프레임(256px) 기준이다. 그림 크기에 맞춰 바꿔야 작은 사진에서 팔이
+        # 통째로 지워지거나, 큰 사진에서 다듬는 효과가 사라지지 않는다.
+        radiusPx = max(1, round(smoothPx * max(cleanImage.size) / FRAME_SIZE_PX))
+        mask = _smoothMask(mask, radiusPx)
     pixels = np.zeros((*mask.shape, 4), np.uint8)
     pixels[mask == 1] = (*color, 255)
     return Image.fromarray(pixels, "RGBA")
+
+
+def _smoothMask(mask: np.ndarray, radiusPx: int) -> np.ndarray:
+    """실루엣 가장자리를 다듬는다: 잔털 지우기(열기) → 살짝 흐리게 → 다시 자르기.
+
+    다듬다가 넓이가 MAX_SMOOTH_AREA_LOSS보다 많이 줄면(가는 팔·다리, 가는 대상이 지워짐)
+    원래 마스크를 그대로 쓴다.
+    """
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radiusPx + 1, 2 * radiusPx + 1))
+    opened = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+    blurred = cv2.GaussianBlur(opened.astype(np.float32), (0, 0), sigmaX=radiusPx)
+    smoothed = (blurred >= 0.5).astype(np.uint8)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(smoothed, connectivity=8)
+    isBigPiece = stats[:, cv2.CC_STAT_AREA] >= smoothed.sum() * MIN_SILHOUETTE_PIECE_RATIO
+    isBigPiece[0] = False  # 0번은 대상이 아닌 곳
+    smoothed = isBigPiece[labels].astype(np.uint8)
+    if smoothed.sum() < mask.sum() * (1 - MAX_SMOOTH_AREA_LOSS):
+        return mask
+    return smoothed
