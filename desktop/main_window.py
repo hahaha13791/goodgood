@@ -43,6 +43,13 @@ class MainWindow(QMainWindow):
         """이미지를 유지한 채 기존 오버레이를 숨긴다."""
         self._overlayWindow.hide()
 
+    def toggleOverlay(self) -> None:
+        """기존 오버레이의 실제 표시 상태를 전환한다."""
+        if self._overlayWindow.isVisible():
+            self.hideOverlay()
+        else:
+            self.showOverlay()
+
     def isNewsDisplayPaused(self) -> bool:
         """앱 실행 중 뉴스 이미지 갱신을 일시정지했는지 반환한다."""
         return self._newsDisplayPaused
