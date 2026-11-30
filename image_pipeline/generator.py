@@ -152,12 +152,14 @@ def _tryPath(source: Source, makeFrames, context: StageContext, record: Record):
 
 
 def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
-    """사진 → 배경 제거 → 선 → SVG → 스타일 → 프레임 → PNG. 지금은 사진 받기까지만 있다."""
+    """사진 → 배경 제거 → 선 → SVG → 스타일 → 프레임 → PNG. 지금은 사진 받기·보정까지만 있다."""
     pipelineInput = context.pipelineInput
     if not pipelineInput.image_url:
         raise StageError("no_image", "image_url 없음")
     timeoutSec = min(loadPipelineConfig()["photo_timeout_sec"], context.deadline.remaining())
     photo = fetch.fetchPhoto(pipelineInput.image_url, timeoutSec)
+    context.checkTime()  # 내려받는 동안 시간을 다 썼으면 보정 전에 멈춘다
+    photo = fetch.preparePhoto(photo)
     context.saveDebug("input", photo)
     # 주의: 배경 제거부터 렌더링까지의 단계는 아직 없다. P6에서 여기에 연결한다.
     raise StageError("internal", "사진 파이프라인 단계가 아직 없음")

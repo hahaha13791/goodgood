@@ -5,21 +5,27 @@ image_url이 http(s)로 시작하면 내려받고, 아니면 저장소 루트 �
 """
 
 import io
+import logging
 import time
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
+import cv2
 import httpx
-from PIL import Image
+import numpy as np
+from PIL import Image, ImageOps
 
 from image_pipeline.config import loadPipelineConfig
 from image_pipeline.context import StageError
 from shared.config import ROOT
 
+logger = logging.getLogger(__name__)
+
 USER_AGENT = "news-visualizer-image-pipeline/0.1"
+CLAHE_TILE_GRID = (8, 8)
 
 
 def fetchPhoto(imageUrl: str, timeoutSec: float) -> Image.Image:
-    """사진을 받아 RGB 이미지로 돌려준다. 실패하면 StageError(no_image / bad_image)."""
+    """사진을 받아 이미지로 돌려준다. 실패하면 StageError(no_image / bad_image)."""
     maxBytes = int(loadPipelineConfig()["max_photo_mb"] * 1024 * 1024)
     data = readPhotoBytes(imageUrl, timeoutSec, maxBytes)
     return decodePhoto(data)
@@ -55,6 +61,66 @@ def decodePhoto(data: bytes) -> Image.Image:
     except Exception as error:
         # 주의: 깨진 파일에서 Pillow는 OSError 말고도 SyntaxError, struct.error 등 여러 예외를 낸다.
         raise StageError("bad_image", f"이미지로 열 수 없음: {type(error).__name__}") from error
+
+
+def preparePhoto(photo: Image.Image) -> Image.Image:
+    """다음 단계가 쓰기 좋게 맞춘다: 방향 바로잡기, RGB, 긴 변 줄이기, 어두우면 밝기 보정."""
+    config = loadPipelineConfig()
+    try:
+        photo = ImageOps.exif_transpose(photo)  # 휴대폰 사진의 회전 정보대로 돌려 놓는다
+    except Exception:
+        # 주의: 회전 정보(EXIF)가 깨진 사진이 있다. 돌리지 못해도 사진은 그대로 쓴다.
+        logger.warning("EXIF 회전 정보를 읽지 못해 그대로 씀", exc_info=True)
+    photo = _toRgb(photo)
+    maxSidePx = config["max_photo_side_px"]
+    if max(photo.size) > maxSidePx:
+        # 주의: thumbnail은 줄이기만 한다. 작은 사진을 키우면 흐려져서 선이 뭉개진다.
+        photo.thumbnail((maxSidePx, maxSidePx), Image.Resampling.LANCZOS)
+    brightness = _brightness(photo)
+    if brightness < config["dark_photo_mean"]:
+        photo = _brighten(photo, brightness, config["dark_photo_mean"], config["clahe_clip_limit"])
+    return photo
+
+
+def _toRgb(photo: Image.Image) -> Image.Image:
+    """RGB로 바꾼다. 투명한 부분은 검게 변하지 않게 흰 배경 위에 올린다.
+
+    Pillow가 바꾸지 못하는 색 형식(예: La)이면 bad_image.
+    """
+    try:
+        if photo.mode == "RGB":
+            return photo.copy()
+        if photo.mode in ("RGBA", "LA", "PA") or "transparency" in photo.info:
+            rgba = photo.convert("RGBA")
+            background = Image.new("RGBA", rgba.size, "white")
+            return Image.alpha_composite(background, rgba).convert("RGB")
+        return photo.convert("RGB")
+    except (ValueError, OSError) as error:
+        raise StageError("bad_image", f"색 형식을 바꿀 수 없음: {photo.mode}") from error
+
+
+def _brightness(photo: Image.Image) -> float:
+    """사진 전체의 평균 밝기 (0 검정 ~ 255 흰색)."""
+    return float(np.asarray(photo.convert("L")).mean())
+
+
+def _brighten(
+    photo: Image.Image, brightness: float, targetBrightness: float, clipLimit: float
+) -> Image.Image:
+    """어두운 사진을 밝게 한다. 색은 두고 밝기(LAB의 L)만 바꾼다.
+
+    1) 감마 보정으로 전체 밝기를 기준값 근처까지 올리고
+    2) CLAHE로 구역별 밝기 차이를 고르게 해서 대상이 드러나게 한다.
+    CLAHE만 쓰면 전체가 어두운 사진은 거의 밝아지지 않는다.
+    """
+    lab = cv2.cvtColor(np.asarray(photo), cv2.COLOR_RGB2LAB)
+    # 평균 밝기가 기준값이 되는 감마. 완전히 검은 사진(0)은 log를 못 쓰니 1로 본다.
+    gamma = np.log(targetBrightness / 255) / np.log(max(brightness, 1) / 255)
+    lookup = (((np.arange(256) / 255) ** gamma) * 255).round().astype(np.uint8)
+    lightness = lookup[lab[..., 0]]
+    clahe = cv2.createCLAHE(clipLimit=clipLimit, tileGridSize=CLAHE_TILE_GRID)
+    lab[..., 0] = clahe.apply(np.ascontiguousarray(lightness))
+    return Image.fromarray(cv2.cvtColor(lab, cv2.COLOR_LAB2RGB))
 
 
 def _httpGet(url: str, timeoutSec: float, maxBytes: int) -> bytes:

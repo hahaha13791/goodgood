@@ -6,10 +6,11 @@ import threading
 import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
+import numpy as np
 import pytest
 from PIL import Image
 
-from image_pipeline import generate
+from image_pipeline import generate, generator
 from image_pipeline.context import StageError
 from image_pipeline.processors import fetch
 from shared.mock import MOCK_DIR
@@ -271,3 +272,136 @@ def test_generate_downloads_photo(photoServer, tmp_path):
     meta = generate(pipelineInput, framesDir=tmp_path / "frames", debugDir=tmp_path / "debug")
 
     assert (tmp_path / "debug" / meta.id / "01_input.png").is_file()
+
+
+# ── 크기·밝기 보정 (preparePhoto) ──
+
+EXIF_ORIENTATION = 0x0112
+ROTATED_90 = 6  # 휴대폰을 세워 찍은 사진에 붙는 값
+
+
+def makeGradient(width: int, height: int, low: int, high: int) -> Image.Image:
+    """왼쪽이 어둡고 오른쪽이 밝은 RGB 이미지."""
+    row = np.linspace(low, high, width).astype(np.uint8)
+    pixels = np.repeat(np.tile(row, (height, 1))[..., None], 3, axis=2)
+    return Image.fromarray(pixels)
+
+
+def test_prepare_applies_exif_rotation():
+    photo = makeGradient(300, 200, 100, 200)
+    exif = Image.Exif()
+    exif[EXIF_ORIENTATION] = ROTATED_90
+    photo.info["exif"] = exif.tobytes()
+
+    prepared = fetch.preparePhoto(photo)
+
+    assert prepared.size == (200, 300)
+    # 왼쪽이 어둡던 사진이 돌아가서 위쪽이 어두워진다
+    assert prepared.getpixel((100, 5))[0] < prepared.getpixel((100, 295))[0]
+
+
+def test_prepare_shrinks_long_side():
+    prepared = fetch.preparePhoto(makeGradient(3000, 1500, 100, 200))
+
+    assert prepared.size == (1024, 512)
+
+
+def test_prepare_does_not_enlarge_small_photo():
+    photo = makeGradient(640, 480, 100, 200)
+
+    prepared = fetch.preparePhoto(photo)
+
+    assert prepared.size == (640, 480)
+    assert prepared.tobytes() == photo.tobytes()  # 밝은 사진은 그대로 둔다
+
+
+def test_prepare_brightens_dark_photo():
+    photo = makeGradient(640, 480, 5, 60)
+
+    prepared = fetch.preparePhoto(photo)
+
+    before = np.asarray(photo.convert("L"))
+    after = np.asarray(prepared.convert("L"))
+    assert after.mean() > before.mean() + 10
+    assert after.std() > before.std()  # 밝고 어두운 차이도 커져서 대상이 잘 보인다
+
+
+@pytest.mark.parametrize("mode", ["RGBA", "L", "P", "CMYK"])
+def test_prepare_returns_rgb(mode):
+    prepared = fetch.preparePhoto(makeGradient(300, 200, 100, 200).convert(mode))
+
+    assert prepared.mode == "RGB"
+
+
+def test_prepare_puts_transparent_photo_on_white():
+    photo = Image.new("RGBA", (300, 200), (0, 0, 0, 0))
+
+    prepared = fetch.preparePhoto(photo)
+
+    assert prepared.getpixel((10, 10)) == (255, 255, 255)
+
+
+def test_prepare_keeps_photo_when_exif_is_broken(monkeypatch):
+    def brokenExif(photo):
+        raise SyntaxError("EXIF가 깨짐")
+
+    monkeypatch.setattr(fetch.ImageOps, "exif_transpose", brokenExif)
+
+    prepared = fetch.preparePhoto(makeGradient(300, 200, 100, 200))
+
+    assert prepared.size == (300, 200)
+    assert prepared.mode == "RGB"
+
+
+def test_unconvertible_mode_is_bad_image():
+    with pytest.raises(StageError) as errorInfo:
+        fetch.preparePhoto(Image.new("La", (300, 200)))
+
+    assert errorInfo.value.reason == "bad_image"
+
+
+@pytest.mark.parametrize("mode", ["I;16", "I", "F", "1"])
+def test_prepare_accepts_unusual_modes(mode):
+    prepared = fetch.preparePhoto(makeGradient(300, 200, 100, 200).convert("L").convert(mode))
+
+    assert prepared.mode == "RGB"
+
+
+def test_prepare_handles_all_black_photo():
+    prepared = fetch.preparePhoto(Image.new("RGB", (300, 200)))
+
+    assert prepared.size == (300, 200)
+    assert prepared.mode == "RGB"
+
+
+def test_generate_saves_prepared_input(tmp_path, monkeypatch):
+    bigPhoto = Image.open(PHOTOS_DIR / "snowman.jpg").resize((3000, 1500))
+    monkeypatch.setattr(fetch, "fetchPhoto", lambda imageUrl, timeoutSec: bigPhoto)
+    pipelineInput = PipelineInput(id="06a87cd6e52b2d42", category="life", image_url=SNOWMAN_PATH)
+
+    meta = generate(pipelineInput, framesDir=tmp_path / "frames", debugDir=tmp_path / "debug")
+
+    with Image.open(tmp_path / "debug" / meta.id / "01_input.png") as image:
+        assert image.size == (1024, 512)
+        assert image.mode == "RGB"
+
+
+def test_slow_download_stops_before_prepare(tmp_path, monkeypatch):
+    prepared = []
+
+    def slowFetch(imageUrl, timeoutSec):
+        time.sleep(0.5)  # 시간 예산(0.3초)을 넘긴다
+        return makeGradient(640, 480, 100, 200)
+
+    monkeypatch.setattr(generator, "GENERATE_TIMEOUT_SEC", 0.5)
+    monkeypatch.setattr(generator, "SAVE_RESERVE_SEC", 0.2)
+    monkeypatch.setattr(fetch, "fetchPhoto", slowFetch)
+    monkeypatch.setattr(fetch, "preparePhoto", lambda photo: prepared.append(photo) or photo)
+    pipelineInput = PipelineInput(id="06a87cd6e52b2d42", category="life", image_url=SNOWMAN_PATH)
+
+    meta = generate(pipelineInput, framesDir=tmp_path / "frames", debugDir=tmp_path / "debug")
+    generator._WORKER.submit(lambda: None).result(timeout=5)  # 남은 작업이 끝날 때까지
+
+    assert prepared == []  # 시간이 넘은 뒤에는 보정하지 않았다
+    record = json.loads((tmp_path / "debug" / meta.id / "result.json").read_text(encoding="utf-8"))
+    assert record["photo_error"] == "timeout"
