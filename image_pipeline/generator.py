@@ -18,9 +18,9 @@ from pathlib import Path
 
 from PIL import Image
 
-from image_pipeline.config import ASSETS_DIR
+from image_pipeline.config import ASSETS_DIR, loadPipelineConfig
 from image_pipeline.context import Deadline, StageContext, StageError
-from image_pipeline.processors import ai_image, placeholder
+from image_pipeline.processors import ai_image, fetch, placeholder
 from image_pipeline.record import DEBUG_DIR, FailReason, Record, Source, writeRecord
 from shared.config import FRAMES_DIR
 from shared.schemas import (
@@ -152,10 +152,13 @@ def _tryPath(source: Source, makeFrames, context: StageContext, record: Record):
 
 
 def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
-    """사진 → 배경 제거 → 선 → SVG → 스타일 → 프레임 → PNG. 아직 단계가 없다."""
+    """사진 → 배경 제거 → 선 → SVG → 스타일 → 프레임 → PNG. 지금은 사진 받기까지만 있다."""
     pipelineInput = context.pipelineInput
     if not pipelineInput.image_url:
         raise StageError("no_image", "image_url 없음")
+    timeoutSec = min(loadPipelineConfig()["photo_timeout_sec"], context.deadline.remaining())
+    photo = fetch.fetchPhoto(pipelineInput.image_url, timeoutSec)
+    context.saveDebug("input", photo)
     # 주의: 배경 제거부터 렌더링까지의 단계는 아직 없다. P6에서 여기에 연결한다.
     raise StageError("internal", "사진 파이프라인 단계가 아직 없음")
 
