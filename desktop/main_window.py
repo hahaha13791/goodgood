@@ -18,13 +18,14 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle(WINDOW_TITLE)
         self.resize(*WINDOW_SIZE)
+        self._closeToTray = False
         self._overlayWindow = OverlayWindow()
         # 독립 창인 오버레이는 앱이 종료될 마지막 창을 결정하지 않는다.
         self._overlayWindow.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
 
         app = QApplication.instance()
         assert app is not None
-        app.aboutToQuit.connect(self._overlayWindow.close)
+        app.aboutToQuit.connect(self._overlayWindow.closeIfNeeded)
 
     @property
     def overlayWindow(self) -> OverlayWindow:
@@ -39,8 +40,12 @@ class MainWindow(QMainWindow):
         """이미지를 유지한 채 기존 오버레이를 숨긴다."""
         self._overlayWindow.hide()
 
+    def setCloseToTray(self, enabled: bool) -> None:
+        """트레이로 다시 열 수 있는 동안 메인 창만 숨기도록 한다."""
+        self._closeToTray = enabled
+
     def closeEvent(self, event: QCloseEvent) -> None:
-        """메인 창의 닫기 요청이 승인되면 오버레이도 닫는다."""
+        """메인 창을 숨기고 트레이가 꺼져 있으면 오버레이도 닫는다."""
         super().closeEvent(event)
-        if event.isAccepted():
-            self._overlayWindow.close()
+        if event.isAccepted() and not self._closeToTray:
+            self._overlayWindow.closeIfNeeded()

@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage, QPainter, QPaintEvent
+from PySide6.QtGui import QCloseEvent, QImage, QPainter, QPaintEvent, QShowEvent
 from PySide6.QtWidgets import QWidget
 
 
@@ -23,6 +23,22 @@ class OverlayWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._image = QImage()
+        self._closed = False
+
+    def closeIfNeeded(self) -> None:
+        """숨겨진 오버레이도 닫되, 이미 처리한 닫기 요청은 반복하지 않는다."""
+        if not self._closed:
+            self.close()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        """Qt가 직접 닫는 경우에도 종료 처리가 완료되었음을 기록한다."""
+        super().closeEvent(event)
+        self._closed = event.isAccepted()
+
+    def showEvent(self, event: QShowEvent) -> None:
+        """다시 표시된 오버레이가 다음 닫기 요청을 처리할 수 있게 한다."""
+        super().showEvent(event)
+        self._closed = False
 
     def setImage(self, imagePath: str | Path) -> None:
         """파일의 이미지를 원본 크기로 표시하고, 읽기 실패 시 기존 이미지를 유지한다.

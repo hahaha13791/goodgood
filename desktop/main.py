@@ -5,12 +5,15 @@ import sys
 from PySide6.QtWidgets import QApplication
 
 from desktop.main_window import MainWindow
+from desktop.widgets.tray_menu import SystemTray
 
 
 def main() -> int:
-    """메인 창을 표시하고 Qt 이벤트 루프의 종료 코드를 반환한다."""
+    """메인 창과 트레이를 준비하고 Qt 이벤트 루프의 종료 코드를 반환한다."""
     app = QApplication(sys.argv)
     window = MainWindow()
+    tray = SystemTray(app, window)
+    tray.start()
     window.show()
     return app.exec()
 
