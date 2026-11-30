@@ -6,8 +6,8 @@ from pathlib import Path
 from typing import Never
 
 import pytest
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, QTimer
-from PySide6.QtGui import QIcon, QImage, QPixmap
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, Qt, QTimer
+from PySide6.QtGui import QAction, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 from shiboken6 import isValid
 
@@ -96,10 +96,39 @@ def _runUntilQuit(qtApp: QApplication, trigger: Callable[[], object]) -> int:
         watchdog.stop()
 
 
+def _findAction(menu: QMenu, text: str) -> QAction:
+    """메뉴에서 지정한 이름의 액션 하나를 찾는다."""
+    (action,) = (action for action in menu.actions() if action.text() == text)
+    return action
+
+
+def _writeOverlayImage(imagePath: Path) -> QImage:
+    """투명 배경과 불투명 픽셀이 있는 PNG 원본을 저장한다."""
+    image = QImage(11, 7, QImage.Format.Format_ARGB32)
+    image.fill(Qt.GlobalColor.transparent)
+    image.setPixelColor(2, 3, Qt.GlobalColor.red)
+    assert image.save(str(imagePath), "PNG")
+    return image
+
+
+def _renderOverlay(overlay: OverlayWindow) -> QImage:
+    """오버레이를 투명한 이미지에 렌더링한다."""
+    rendered = QImage(overlay.size(), QImage.Format.Format_ARGB32)
+    rendered.fill(Qt.GlobalColor.transparent)
+    overlay.render(rendered)
+    return rendered
+
+
+@pytest.mark.parametrize("overlayVisible", (False, True), ids=("hidden", "shown"))
 def test_start_creates_visible_tray_icon_with_context_menu(
-    systemTray: SystemTray, trayIcons: list[QSystemTrayIcon], mainWindow: MainWindow
+    systemTray: SystemTray,
+    trayIcons: list[QSystemTrayIcon],
+    mainWindow: MainWindow,
+    overlayVisible: bool,
 ) -> None:
-    """트레이에 표시된 앱 아이콘과 우클릭 메뉴 구성을 확인한다."""
+    """트레이 아이콘, 우클릭 메뉴 구성과 오버레이의 초기 상태를 확인한다."""
+    if overlayVisible:
+        mainWindow.showOverlay()
     assert systemTray.start()
 
     (icon,) = trayIcons
@@ -109,8 +138,18 @@ def test_start_creates_visible_tray_icon_with_context_menu(
     assert icon.toolTip() == mainWindow.windowTitle()
     menu = icon.contextMenu()
     assert isinstance(menu, QMenu)
-    assert [action.text() for action in menu.actions()] == ["메인 창 열기", "앱 종료"]
-    assert all(action.isEnabled() for action in menu.actions())
+    assert [None if action.isSeparator() else action.text() for action in menu.actions()] == [
+        "메인 창 열기",
+        None,
+        "오버레이 표시",
+        "오버레이 숨기기",
+        None,
+        "앱 종료",
+    ]
+    assert _findAction(menu, "메인 창 열기").isEnabled()
+    assert _findAction(menu, "앱 종료").isEnabled()
+    assert _findAction(menu, "오버레이 표시").isEnabled() == (not overlayVisible)
+    assert _findAction(menu, "오버레이 숨기기").isEnabled() == overlayVisible
 
 
 @pytest.mark.parametrize("useWindowIcon", (True, False), ids=("window", "application"))
@@ -147,7 +186,7 @@ def test_open_action_restores_the_existing_main_window(
 
     menu = trayIcons[0].contextMenu()
     assert menu is not None
-    menu.actions()[0].trigger()
+    _findAction(menu, "메인 창 열기").trigger()
 
     assert mainWindow.isVisible()
     assert mainWindow.overlayWindow is overlay
@@ -172,6 +211,74 @@ def test_double_click_opens_hidden_or_minimized_main_window(
     assert not mainWindow.isMinimized()
 
 
+def test_opening_menu_refreshes_actions_after_external_overlay_changes(
+    systemTray: SystemTray, trayIcons: list[QSystemTrayIcon], mainWindow: MainWindow
+) -> None:
+    """다른 경로로 오버레이 상태가 바뀌면 메뉴를 열 때 동작을 갱신한다."""
+    assert systemTray.start()
+    menu = trayIcons[0].contextMenu()
+    assert menu is not None
+    showAction = _findAction(menu, "오버레이 표시")
+    hideAction = _findAction(menu, "오버레이 숨기기")
+
+    mainWindow.showOverlay()
+    menu.popup(QPoint(10, 10))
+    assert menu.isVisible()
+    assert not showAction.isEnabled()
+    assert hideAction.isEnabled()
+    menu.hide()
+
+    mainWindow.hideOverlay()
+    menu.popup(QPoint(10, 10))
+    assert menu.isVisible()
+    assert showAction.isEnabled()
+    assert not hideAction.isEnabled()
+    menu.hide()
+
+
+def test_overlay_actions_preserve_the_existing_overlay_in_the_background(
+    systemTray: SystemTray,
+    trayIcons: list[QSystemTrayIcon],
+    mainWindow: MainWindow,
+    tmp_path: Path,
+) -> None:
+    """백그라운드에서 표시와 숨기기를 반복해도 오버레이의 설정과 이미지가 보존된다."""
+    imagePath = tmp_path / "overlay.png"
+    image = _writeOverlayImage(imagePath)
+    assert systemTray.start()
+    mainWindow.show()
+    mainWindow.close()
+    assert mainWindow.isHidden()
+    menu = trayIcons[0].contextMenu()
+    assert menu is not None
+    showAction = _findAction(menu, "오버레이 표시")
+    hideAction = _findAction(menu, "오버레이 숨기기")
+    overlay = mainWindow.overlayWindow
+    overlay.setImage(imagePath)
+    flags = overlay.windowFlags()
+
+    for _ in range(3):
+        showAction.trigger()
+        assert overlay.isVisible()
+        assert mainWindow.isHidden()
+        assert mainWindow.overlayWindow is overlay
+        assert overlay.windowFlags() == flags
+        assert overlay.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        assert overlay.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        assert overlay.focusPolicy() == Qt.FocusPolicy.NoFocus
+        assert _renderOverlay(overlay) == image
+        assert not showAction.isEnabled()
+        assert hideAction.isEnabled()
+
+        hideAction.trigger()
+        assert overlay.isHidden()
+        assert mainWindow.isHidden()
+        assert showAction.isEnabled()
+        assert not hideAction.isEnabled()
+
+    assert trayIcons[0].isVisible()
+
+
 def test_closing_main_window_preserves_background_loop_and_overlay_image(
     qtApp: QApplication,
     systemTray: SystemTray,
@@ -181,10 +288,7 @@ def test_closing_main_window_preserves_background_loop_and_overlay_image(
 ) -> None:
     """메인 창 닫기 후에도 이벤트 루프, 트레이와 오버레이 이미지가 유지된다."""
     imagePath = tmp_path / "overlay.png"
-    image = QImage(11, 7, QImage.Format.Format_ARGB32)
-    image.fill(Qt.GlobalColor.transparent)
-    image.setPixelColor(2, 3, Qt.GlobalColor.red)
-    assert image.save(str(imagePath), "PNG")
+    image = _writeOverlayImage(imagePath)
 
     assert systemTray.start()
     assert not qtApp.quitOnLastWindowClosed()
@@ -196,11 +300,13 @@ def test_closing_main_window_preserves_background_loop_and_overlay_image(
 
     def captureState() -> None:
         """메인 창을 닫은 다음 이벤트 처리 시점에 화면 상태를 기록한다."""
-        rendered = QImage(overlay.size(), QImage.Format.Format_ARGB32)
-        rendered.fill(Qt.GlobalColor.transparent)
-        overlay.render(rendered)
         states.append(
-            (mainWindow.isHidden(), trayIcons[0].isVisible(), overlay.isVisible(), rendered)
+            (
+                mainWindow.isHidden(),
+                trayIcons[0].isVisible(),
+                overlay.isVisible(),
+                _renderOverlay(overlay),
+            )
         )
         qtApp.exit(0)
 
@@ -245,7 +351,7 @@ def test_quit_action_exits_and_cleans_up_tray_and_overlay(
     menu = icon.contextMenu()
     assert menu is not None
 
-    assert _runUntilQuit(qtApp, menu.actions()[1].trigger) == 0
+    assert _runUntilQuit(qtApp, _findAction(menu, "앱 종료").trigger) == 0
 
     assert overlay.isHidden()
     assert closeEvents.count == 1

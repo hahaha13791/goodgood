@@ -11,7 +11,7 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class SystemTray(QObject):
-    """메인 창을 다시 열거나 앱을 종료할 수 있는 트레이를 제공한다."""
+    """메인 창, 오버레이와 앱 종료를 제어하는 트레이를 제공한다."""
 
     def __init__(self, app: QApplication, window: MainWindow) -> None:
         """트레이를 준비하고 앱 종료 시 정리하도록 연결한다."""
@@ -44,8 +44,7 @@ class SystemTray(QObject):
             self._icon.setIcon(icon)
             self._icon.setToolTip(self._window.windowTitle())
             self._menu = QMenu(self._window)
-            self._menu.addAction("메인 창 열기", self._showMainWindow)
-            self._menu.addAction("앱 종료", self._app.quit)
+            self._configureMenu(self._menu)
             self._icon.setContextMenu(self._menu)
             self._icon.activated.connect(self._handleActivation)
             self._icon.show()
@@ -67,6 +66,27 @@ class SystemTray(QObject):
         self._releaseResources()
         self._window.setCloseToTray(False)
         self._app.setQuitOnLastWindowClosed(self._quitOnLastWindowClosed)
+
+    def _configureMenu(self, menu: QMenu) -> None:
+        """트레이 메뉴를 구성하고 오버레이 항목의 활성 상태를 연결한다."""
+        menu.addAction("메인 창 열기", self._showMainWindow)
+        menu.addSeparator()
+        showAction = menu.addAction("오버레이 표시", self._window.showOverlay)
+        hideAction = menu.addAction("오버레이 숨기기", self._window.hideOverlay)
+        menu.addSeparator()
+        menu.addAction("앱 종료", self._app.quit)
+        overlay = self._window.overlayWindow
+
+        def syncOverlayActions() -> None:
+            """현재 오버레이 상태에서 실행할 수 있는 항목만 활성화한다."""
+            overlayVisible = overlay.isVisible()
+            showAction.setEnabled(not overlayVisible)
+            hideAction.setEnabled(overlayVisible)
+
+        menu.aboutToShow.connect(syncOverlayActions)
+        showAction.triggered.connect(syncOverlayActions)
+        hideAction.triggered.connect(syncOverlayActions)
+        syncOverlayActions()
 
     def _releaseResources(self) -> None:
         """아이콘과 메뉴를 숨기고 현재 처리 중인 Qt 이벤트 이후에 삭제한다."""
