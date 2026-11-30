@@ -1,6 +1,7 @@
 """사진 받기(fetch.py): 저장소 경로 읽기, 내려받기, 받지 않는 주소 거르기."""
 
 import functools
+import ipaddress
 import json
 import threading
 import time
@@ -47,8 +48,31 @@ class EdgeHandler(QuietHandler):
             self._redirect("/snowman.jpg")
         elif self.path == "/redirect-ftp":
             self._redirect("ftp://example.com/a.jpg")
+        elif self.path == "/redirect-out":
+            self._redirect("http://example.com/a.jpg")
+        elif self.path == "/redirect-internal":
+            self._redirect("http://127.0.0.2/a.jpg")
+        elif self.path == "/redirect-loop":
+            self._redirect("/redirect-loop")
+        elif self.path == "/slow-redirect":
+            time.sleep(0.4)
+            self._redirect("/slow-redirect")
+        elif self.path == "/slow-headers":
+            self._trickle(b"HTTP/1.1 200 OK\r\nX-Slow: " + b"a" * 40)
+        elif self.path == "/hang":
+            time.sleep(3)  # 아무것도 보내지 않고 붙잡고 있음
         else:
             super().do_GET()
+
+    def _trickle(self, data):
+        """헤더부터 0.1초에 1바이트씩 보낸다."""
+        try:
+            for byte in data:
+                self.wfile.write(bytes([byte]))
+                self.wfile.flush()
+                time.sleep(0.1)
+        except OSError:
+            pass  # 받는 쪽이 먼저 끊음
 
     def _send(self, status, contentType, body):
         self.send_response(status)
@@ -64,8 +88,8 @@ class EdgeHandler(QuietHandler):
         self.end_headers()
 
 
-# conftest가 실제 내려받기 함수를 바꿔 끼우기 전의 원래 함수 (주소 형식 오류 시험용)
-REAL_HTTP_GET = fetch._httpGet
+# conftest가 테스트 서버(127.0.0.1)를 허용하려고 바꿔 끼우기 전의 원래 내부 주소 규칙
+REAL_IS_PUBLIC = fetch.isPublicAddress
 
 
 @pytest.fixture
@@ -140,12 +164,21 @@ def test_http_404_is_no_image(photoServer):
     assert errorInfo.value.reason == "no_image"
 
 
-def test_internet_is_blocked_in_tests():
-    """conftest가 127.0.0.1 밖 주소를 막는지 확인한다. 실제로 나가지 않는다."""
-    with pytest.raises(StageError) as errorInfo:
-        fetch.fetchPhoto("https://example.com/a.jpg", TIMEOUT_SEC)
+@pytest.mark.parametrize(
+    ("imageUrl", "host"),
+    [
+        ("https://example.com/a.jpg", "example.com"),
+        ("http://127.0.0.1@example.com/a.jpg", "example.com"),
+        ("http://localhost.example.com/a.jpg", "localhost.example.com"),
+    ],
+    ids=["plain", "userinfo", "lookalike"],
+)
+def test_internet_is_blocked_in_tests(imageUrl, host, blockedLookups):
+    """conftest가 실제 접속할 호스트를 이름 풀이 단계에서 막는지 확인한다. 차단을 빼면 실패한다."""
+    with pytest.raises(StageError):
+        fetch.fetchPhoto(imageUrl, TIMEOUT_SEC)
 
-    assert errorInfo.value.reason == "no_image"
+    assert host in blockedLookups
 
 
 @pytest.mark.parametrize("source", ["http", "local"])
@@ -161,16 +194,16 @@ def test_photo_over_max_size_is_bad_image(source, photoServer, monkeypatch):
     assert errorInfo.value.reason == "bad_image"
 
 
-def test_no_time_left_is_no_image(photoServer):
+def test_no_time_left_is_timeout(photoServer):
     with pytest.raises(StageError) as errorInfo:
         fetch.fetchPhoto(f"{photoServer}/snowman.jpg", 0)
 
-    assert errorInfo.value.reason == "no_image"
+    assert errorInfo.value.reason == "timeout"
 
 
 # ── 오류·엣지: 주소와 파일
 
-# 연결을 시도하기 전에 주소 형식에서 걸리는 것들이라 실제 인터넷에 나가지 않는다.
+# 이름 풀이 전에 주소 형식에서 걸리는 것들. 이름 풀이를 시도하면 conftest가 테스트를 실패시킨다.
 MALFORMED_URLS = [
     "http://",
     "https://[::1",
@@ -182,9 +215,7 @@ MALFORMED_URLS = [
 @pytest.mark.parametrize(
     "imageUrl", MALFORMED_URLS, ids=["no-host", "bad-ipv6", "nul", "long-label"]
 )
-def test_malformed_http_url_is_no_image(imageUrl, monkeypatch):
-    monkeypatch.setattr(fetch, "_httpGet", REAL_HTTP_GET)
-
+def test_malformed_http_url_is_no_image(imageUrl):
     with pytest.raises(StageError) as errorInfo:
         fetch.fetchPhoto(imageUrl, TIMEOUT_SEC)
 
@@ -210,14 +241,16 @@ def test_html_response_is_no_image(photoServer):
     assert errorInfo.value.reason == "no_image"
 
 
-def test_slow_trickle_download_stops_at_total_time(photoServer):
+@pytest.mark.parametrize("path", ["/slow.jpg", "/slow-headers", "/slow-redirect", "/hang"])
+def test_slow_server_stops_at_total_time(path, photoServer):
+    """본문·헤더를 조금씩 보내거나, 느리게 계속 리다이렉트하거나, 아무것도 안 보내는 서버."""
     startTime = time.monotonic()
 
     with pytest.raises(StageError) as errorInfo:
-        fetch.fetchPhoto(f"{photoServer}/slow.jpg", 0.5)
+        fetch.fetchPhoto(f"{photoServer}{path}", 0.5)
 
-    assert errorInfo.value.reason == "no_image"
-    assert time.monotonic() - startTime < 2  # 서버는 4초 동안 보내지만 0.5초 근처에서 끊는다
+    assert errorInfo.value.reason == "timeout"
+    assert time.monotonic() - startTime < 2  # 서버는 3~4초 넘게 붙잡지만 0.5초 근처에서 끊는다
 
 
 def test_redirect_to_photo_is_followed(photoServer):
@@ -231,6 +264,82 @@ def test_redirect_to_other_scheme_is_no_image(photoServer):
         fetch.fetchPhoto(f"{photoServer}/redirect-ftp", TIMEOUT_SEC)
 
     assert errorInfo.value.reason == "no_image"
+
+
+def test_redirect_loop_is_no_image(photoServer):
+    with pytest.raises(StageError) as errorInfo:
+        fetch.fetchPhoto(f"{photoServer}/redirect-loop", TIMEOUT_SEC)
+
+    assert errorInfo.value.reason == "no_image"
+    assert "리다이렉트" in str(errorInfo.value)
+
+
+def test_redirect_to_outside_is_checked_again(photoServer, blockedLookups):
+    """리다이렉트마다 호스트를 다시 확인한다 (테스트에서는 바깥 이름 풀이가 막힘)."""
+    with pytest.raises(StageError) as errorInfo:
+        fetch.fetchPhoto(f"{photoServer}/redirect-out", TIMEOUT_SEC)
+
+    assert errorInfo.value.reason == "no_image"
+    assert "example.com" in blockedLookups
+
+
+# ── 내부 네트워크 주소 차단
+
+
+@pytest.mark.parametrize(
+    ("address", "isPublic"),
+    [
+        ("93.184.215.14", True),
+        ("2606:4700::1111", True),
+        ("127.0.0.1", False),
+        ("10.1.2.3", False),
+        ("172.16.0.1", False),
+        ("192.168.0.1", False),
+        ("169.254.169.254", False),  # 클라우드 메타데이터 주소
+        ("100.64.0.1", False),
+        ("0.0.0.0", False),
+        ("224.0.0.1", False),
+        ("::1", False),
+        ("fe80::1", False),
+        ("fc00::1", False),
+        ("::ffff:127.0.0.1", False),
+        ("::ffff:192.168.0.1", False),
+    ],
+)
+def test_public_address_rule(address, isPublic):
+    assert REAL_IS_PUBLIC(ipaddress.ip_address(address)) is isPublic
+
+
+def test_loopback_url_is_refused(photoServer, monkeypatch):
+    monkeypatch.setattr(fetch, "isPublicAddress", REAL_IS_PUBLIC)
+
+    with pytest.raises(StageError) as errorInfo:
+        fetch.fetchPhoto(f"{photoServer}/snowman.jpg", TIMEOUT_SEC)
+
+    assert errorInfo.value.reason == "no_image"
+    assert "내부 네트워크" in str(errorInfo.value)
+
+
+def test_redirect_to_internal_address_is_refused(photoServer):
+    # 테스트 서버(127.0.0.1)는 허용돼 있지만, 리다이렉트 목적지 127.0.0.2는 원래 규칙대로 막힌다.
+    with pytest.raises(StageError) as errorInfo:
+        fetch.fetchPhoto(f"{photoServer}/redirect-internal", TIMEOUT_SEC)
+
+    assert errorInfo.value.reason == "no_image"
+    assert "내부 네트워크" in str(errorInfo.value)
+
+
+@pytest.mark.parametrize(
+    "imageUrl",
+    ["data:image/png;base64,AAAA", "javascript:alert(1)", "README.md:stream", "file:x.jpg"],
+    ids=["data", "javascript", "ntfs-stream", "file-no-slash"],
+)
+def test_other_scheme_is_refused_early(imageUrl):
+    with pytest.raises(StageError) as errorInfo:
+        fetch.fetchPhoto(imageUrl, TIMEOUT_SEC)
+
+    assert errorInfo.value.reason == "no_image"
+    assert "받지 않는 주소 형식" in str(errorInfo.value)
 
 
 def test_too_many_pixels_is_bad_image(monkeypatch):

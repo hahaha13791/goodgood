@@ -1,5 +1,6 @@
 {
   "photo_timeout_sec": 10,
+  "max_redirects": 5,
   "max_photo_mb": 10,
   "max_photo_megapixels": 40,
   "min_photo_px": 200,

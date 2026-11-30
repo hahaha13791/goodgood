@@ -162,7 +162,7 @@ def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
     fetch.checkPhoto(photo)
     photo = fetch.preparePhoto(photo)
     context.saveDebug("input", photo)
-    # 주의: 배경 제거부터 렌더링까지의 단계는 아직 없다. P6에서 여기에 연결한다.
+    # TODO(#41): 배경 제거부터 렌더링까지 단계를 여기에 연결한다.
     raise StageError("internal", "사진 파이프라인 단계가 아직 없음")
 
 
@@ -175,7 +175,7 @@ def _makeFromAi(context: StageContext) -> list[Image.Image]:
     image = ai_image.generateImage(objectName)
     if image is None:
         raise StageError("no_image", "이미지 생성 AI 사용 안 함")
-    # 주의: AI 사진을 넣을 단계는 아직 없다. P9에서 여기에 연결한다.
+    # TODO(#44): AI 사진을 기사 사진과 같은 단계에 연결한다.
     raise StageError("internal", "AI 사진을 넣을 파이프라인 단계가 아직 없음")
 
 
