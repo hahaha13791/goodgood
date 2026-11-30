@@ -3,6 +3,7 @@
 import json
 import threading
 import time
+from pathlib import Path
 
 import pytest
 from PIL import Image
@@ -221,7 +222,19 @@ def test_unsavable_frames_fall_back_to_default(tmp_path, monkeypatch):
     assert record["photo_error"] == "internal"
 
 
-def test_generate_does_not_raise_when_folder_cannot_be_made(tmp_path, monkeypatch):
+def failSaveInto(monkeypatch, shouldFail) -> None:
+    """shouldFail(경로)가 참인 곳에 PNG를 쓰려 하면 OSError가 나게 한다 (디스크 쓰기 실패 흉내)."""
+    realSave = Image.Image.save
+
+    def save(self, target, *args, **kwargs):
+        if shouldFail(Path(target)):
+            raise OSError("디스크에 쓸 수 없음")
+        return realSave(self, target, *args, **kwargs)
+
+    monkeypatch.setattr(Image.Image, "save", save)
+
+
+def test_folder_failure_returns_prepared_default_folder(tmp_path, monkeypatch):
     def brokenFolder(framesDir, articleId):
         raise OSError("폴더를 만들 수 없음")
 
@@ -232,3 +245,57 @@ def test_generate_does_not_raise_when_folder_cannot_be_made(tmp_path, monkeypatc
 
     assert isinstance(meta, FrameMeta)
     assert (meta.id, meta.category) == (pipelineInput.id, pipelineInput.category)
+    assert meta.frame_dir == f"generated/frames/library/default_{pipelineInput.category}"
+    assert countFrames(tmp_path / "frames", meta) == 6  # 돌려준 경로에 실제로 6장이 있다
+
+
+def test_frame_write_failure_returns_prepared_default_folder(tmp_path, monkeypatch):
+    pipelineInput = loadPipelineInputs()[0]
+    # 기사 폴더에는 한 장도 쓸 수 없다 (공용 폴더는 쓸 수 있음)
+    failSaveInto(monkeypatch, lambda target: target.parent.name.startswith(pipelineInput.id))
+
+    meta = generate(pipelineInput, framesDir=tmp_path / "frames", debugDir=tmp_path / "debug")
+
+    assert meta.frame_dir == f"generated/frames/library/default_{pipelineInput.category}"
+    assert countFrames(tmp_path / "frames", meta) == 6
+
+
+def test_default_folder_prepared_earlier_survives_full_write_failure(tmp_path, monkeypatch):
+    first, second = [item for item in loadPipelineInputs() if item.category == "life"][:2]
+    generate(first, framesDir=tmp_path / "frames", debugDir=tmp_path / "debug")
+    libraryDir = tmp_path / "frames" / "library" / "default_life"
+    before = sorted((path.name, path.read_bytes()) for path in libraryDir.iterdir())
+
+    failSaveInto(monkeypatch, lambda target: True)  # 이제 어디에도 쓸 수 없다
+    meta = generate(second, framesDir=tmp_path / "frames", debugDir=tmp_path / "debug")
+
+    assert meta.frame_dir == "generated/frames/library/default_life"
+    assert countFrames(tmp_path / "frames", meta) == 6
+    assert sorted((path.name, path.read_bytes()) for path in libraryDir.iterdir()) == before
+
+
+def test_generate_does_not_raise_when_nothing_can_be_written(tmp_path, monkeypatch):
+    """공용 폴더도 준비된 적 없고 아무것도 쓸 수 없는 경우. 예외 없이 결과 모양만 돌려준다."""
+    failSaveInto(monkeypatch, lambda target: True)
+    pipelineInput = loadPipelineInputs()[0]
+
+    meta = generate(pipelineInput, framesDir=tmp_path / "frames", debugDir=tmp_path / "debug")
+
+    assert isinstance(meta, FrameMeta)
+    assert (meta.id, meta.category) == (pipelineInput.id, pipelineInput.category)
+
+
+def test_debug_image_write_failure_does_not_stop_photo_path(tmp_path, monkeypatch):
+    def photoWithDebug(context):
+        context.saveDebug("input", Image.new("RGB", (8, 8)))
+        return [Image.new("RGBA", (8, 8))] * 6
+
+    monkeypatch.setattr(generator, "_makeFromPhoto", photoWithDebug)
+    failSaveInto(monkeypatch, lambda target: "debug" in target.parts)
+
+    meta = generate(
+        loadPipelineInputs()[0], framesDir=tmp_path / "frames", debugDir=tmp_path / "debug"
+    )
+
+    assert countFrames(tmp_path / "frames", meta) == 6
+    assert readRecord(tmp_path / "debug", meta)["source"] == "photo"

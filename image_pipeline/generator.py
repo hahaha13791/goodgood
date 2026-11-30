@@ -10,6 +10,7 @@
 import argparse
 import json
 import logging
+import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
@@ -41,6 +42,9 @@ SAVE_RESERVE_SEC = 5
 # 그 뒤에 줄을 서므로, 무거운 단계 두 개가 동시에 돌지 않는다.
 _WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="image-pipeline")
 
+# 기사 폴더에 저장하지 못했을 때 대신 돌려주는 공용 폴더: generated/frames/library/default_{category}
+LIBRARY_FOLDER = "library"
+
 
 def generate(
     pipelineInput: PipelineInput, framesDir: Path = FRAMES_DIR, debugDir: Path = DEBUG_DIR
@@ -49,16 +53,22 @@ def generate(
     try:
         return _generate(pipelineInput, framesDir, debugDir)
     except Exception:
-        # 주의: 폴더를 만들 수 없거나 기본 그림마저 저장하지 못한 경우다. 그래도 B가 멈추지
-        # 않게 결과 모양은 돌려준다. 이 폴더에는 프레임이 없을 수 있다.
-        logger.exception("%s 프레임을 저장하지 못함", pipelineInput.id)
-        return _makeMeta(pipelineInput, pipelineInput.id)
+        logger.exception("%s 기사 폴더에 프레임을 저장하지 못함", pipelineInput.id)
+    # 기사 폴더를 못 쓰면 미리 준비해 둔 공용 기본 그림 폴더를 돌려준다. 프레임 6장이 들어 있다.
+    folderName = _defaultFolderName(pipelineInput)
+    if not _prepareDefaultFolder(framesDir, pipelineInput):
+        # 주의: 공용 폴더도 없고 새로 쓸 수도 없는 경우다(디스크 전체를 못 씀). C가 더 할 수 있는
+        # 일이 없어서 예외 없이 경로만 돌려준다. 이때는 이 경로에 프레임이 없다.
+        logger.error("%s 공용 기본 그림 폴더도 준비하지 못함: %s", pipelineInput.id, folderName)
+    return _makeMeta(pipelineInput, folderName)
 
 
 def _generate(pipelineInput: PipelineInput, framesDir: Path, debugDir: Path) -> FrameMeta:
     """generate()의 본체. 프레임 저장과 내부 기록 저장의 실패를 따로 다룬다."""
     startTime = time.monotonic()
     record = Record(id=pipelineInput.id, source="default")
+    # 저장이 될 때 공용 기본 그림 폴더를 미리 만들어 둔다. 나중에 저장이 막혀도 돌려줄 곳이 생긴다.
+    _prepareDefaultFolder(framesDir, pipelineInput)
     folderName, frameDir = _newFrameDir(framesDir, pipelineInput.id)
     context = StageContext(
         pipelineInput=pipelineInput,
@@ -190,6 +200,34 @@ def _makeMeta(pipelineInput: PipelineInput, folderName: str) -> FrameMeta:
         category=pipelineInput.category,
         frame_dir=FRAMES_PREFIX + folderName,
     )
+
+
+def _defaultFolderName(pipelineInput: PipelineInput) -> str:
+    """공용 기본 그림 폴더 이름. 예: library/default_life"""
+    return f"{LIBRARY_FOLDER}/default_{pipelineInput.category}"
+
+
+def _prepareDefaultFolder(framesDir: Path, pipelineInput: PipelineInput) -> bool:
+    """공용 기본 그림 폴더에 프레임 6장이 있게 한다. 준비됐으면 True. 예외를 내지 않는다."""
+    fileNames = _makeMeta(pipelineInput, pipelineInput.id).frameNames()
+    folderDir = framesDir / _defaultFolderName(pipelineInput)
+    try:
+        if all((folderDir / fileName).is_file() for fileName in fileNames):
+            return True
+        # 주의: 옆의 임시 폴더에 다 쓴 뒤 옮긴다. 쓰다 만 폴더를 B나 앱이 읽지 않게 하려는 것.
+        tempDir = folderDir.with_name(f"{folderDir.name}.tmp{os.getpid()}")
+        tempDir.mkdir(parents=True, exist_ok=True)
+        _saveFrames(tempDir, fileNames, _loadDefaultFrames(pipelineInput))
+        if folderDir.exists():
+            for fileName in fileNames:
+                os.replace(tempDir / fileName, folderDir / fileName)
+            tempDir.rmdir()
+        else:
+            tempDir.rename(folderDir)
+        return True
+    except Exception:
+        logger.exception("%s 공용 기본 그림 폴더 준비 실패: %s", pipelineInput.id, folderDir)
+        return False
 
 
 def _markSaveFailed(record: Record) -> None:

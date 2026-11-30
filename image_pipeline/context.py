@@ -4,6 +4,7 @@
 어느 단계에서 망가졌는지 눈으로 바로 찾는다.
 """
 
+import logging
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,6 +13,8 @@ from PIL import Image
 
 from image_pipeline.record import FailReason
 from shared.schemas import PipelineInput
+
+logger = logging.getLogger(__name__)
 
 
 class StageError(Exception):
@@ -63,7 +66,11 @@ class StageContext:
         """
         self.checkTime()
         self.stepCount += 1
-        self.debugDir.mkdir(parents=True, exist_ok=True)
         imagePath = self.debugDir / f"{self.stepCount:02d}_{stepName}.png"
-        image.save(imagePath)
+        try:
+            self.debugDir.mkdir(parents=True, exist_ok=True)
+            image.save(imagePath)
+        except OSError:
+            # 주의: 중간 이미지는 확인용이다. 못 써도 그림 만드는 단계는 계속 간다.
+            logger.warning("중간 이미지 저장 실패: %s", imagePath, exc_info=True)
         return imagePath
