@@ -4,10 +4,11 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication, QWidget
 
+from desktop.main_window import MainWindow
 from desktop.overlay_window import OverlayWindow
 
 
@@ -25,6 +26,14 @@ def qtApp() -> QApplication:
 def overlayWindow(qtApp: QApplication) -> Iterator[OverlayWindow]:
     """테스트마다 오버레이 창을 생성하고 종료 후 닫는다."""
     window = OverlayWindow()
+    yield window
+    window.close()
+
+
+@pytest.fixture
+def mainWindow(qtApp: QApplication) -> Iterator[MainWindow]:
+    """메인 창을 만들어 제공하고 테스트가 끝나면 닫는다."""
+    window = MainWindow()
     yield window
     window.close()
 
@@ -196,3 +205,77 @@ def testUndecodableFileKeepsCurrentImage(
 
     assert str(invalidPath) in str(error.value)
     assert overlayWindow.grab().toImage() == previousImage
+
+
+def testMainWindowPreparesHiddenStandaloneOverlay(mainWindow: MainWindow) -> None:
+    """메인 창의 오버레이는 독립 창이며 앱 시작 시 숨겨져 있는지 확인한다."""
+    overlay = mainWindow.overlayWindow
+    assert isinstance(overlay, OverlayWindow)
+    assert overlay.isWindow()
+    assert overlay.parentWidget() is None
+    assert overlay.isHidden()
+    assert not overlay.testAttribute(Qt.WidgetAttribute.WA_QuitOnClose)
+
+    mainWindow.show()
+    assert overlay.isHidden()
+
+
+def testMainWindowReusesOverlayAcrossShowAndHide(mainWindow: MainWindow) -> None:
+    """표시와 숨김을 반복 호출해도 같은 오버레이를 사용하는지 확인한다."""
+    overlay = mainWindow.overlayWindow
+    mainWindow.show()
+
+    for _ in range(3):
+        mainWindow.showOverlay()
+        mainWindow.showOverlay()
+        assert overlay.isVisible()
+        assert mainWindow.overlayWindow is overlay
+
+        mainWindow.hideOverlay()
+        mainWindow.hideOverlay()
+        assert overlay.isHidden()
+        assert mainWindow.overlayWindow is overlay
+
+
+def testShowingHiddenOverlayKeepsImage(mainWindow: MainWindow, pngPath: Path) -> None:
+    """오버레이를 숨겼다가 다시 표시해도 기존 이미지가 유지되는지 확인한다."""
+    overlay = mainWindow.overlayWindow
+    overlay.setImage(pngPath)
+    previousImage = overlay.grab().toImage()
+    assert not previousImage.isNull()
+
+    mainWindow.showOverlay()
+    mainWindow.hideOverlay()
+    mainWindow.showOverlay()
+
+    assert overlay.isVisible()
+    assert overlay.grab().toImage() == previousImage
+
+
+@pytest.mark.parametrize("showOverlay", (True, False), ids=("shown", "hidden"))
+def testClosingMainWindowAlsoClosesOverlay(mainWindow: MainWindow, showOverlay: bool) -> None:
+    """표시와 숨김 이후 메인 창을 닫으면 오버레이도 닫히는지 확인한다."""
+    mainWindow.show()
+    mainWindow.showOverlay()
+    mainWindow.hideOverlay()
+    if showOverlay:
+        mainWindow.showOverlay()
+    overlay = mainWindow.overlayWindow
+    assert overlay.isVisible() == showOverlay
+
+    assert mainWindow.close()
+    assert mainWindow.isHidden()
+    assert overlay.isHidden()
+    assert mainWindow.close()
+    assert overlay.isHidden()
+
+
+def testDirectApplicationExitClosesOverlay(mainWindow: MainWindow, qtApp: QApplication) -> None:
+    """앱이 메인 창을 닫지 않고 직접 종료해도 오버레이가 닫히는지 확인한다."""
+    mainWindow.show()
+    mainWindow.showOverlay()
+    assert mainWindow.overlayWindow.isVisible()
+    QTimer.singleShot(0, lambda: qtApp.exit(5))
+
+    assert qtApp.exec() == 5
+    assert mainWindow.overlayWindow.isHidden()
