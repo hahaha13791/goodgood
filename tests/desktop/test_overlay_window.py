@@ -12,16 +12,6 @@ from desktop.main_window import MainWindow
 from desktop.overlay_window import OverlayWindow
 
 
-@pytest.fixture(scope="module")
-def qtApp() -> QApplication:
-    """기존 QApplication을 사용하거나 화면 출력이 없는 테스트 앱을 생성한다."""
-    app = QApplication.instance()
-    if app is None:
-        return QApplication(["pytest", "-platform", "offscreen"])
-    assert isinstance(app, QApplication)
-    return app
-
-
 @pytest.fixture
 def overlayWindow(qtApp: QApplication) -> Iterator[OverlayWindow]:
     """테스트마다 오버레이 창을 생성하고 종료 후 닫는다."""
@@ -30,31 +20,23 @@ def overlayWindow(qtApp: QApplication) -> Iterator[OverlayWindow]:
     window.close()
 
 
-@pytest.fixture
-def mainWindow(qtApp: QApplication) -> Iterator[MainWindow]:
-    """메인 창을 만들어 제공하고 테스트가 끝나면 닫는다."""
-    window = MainWindow()
-    yield window
-    window.close()
-
-
-def testCreatesOverlayWindow(overlayWindow: OverlayWindow, qtApp: QApplication) -> None:
+def test_creates_overlay_window(overlayWindow: OverlayWindow, qtApp: QApplication) -> None:
     """기존 QApplication에서 오버레이 위젯을 생성할 수 있는지 확인한다."""
     assert isinstance(overlayWindow, QWidget)
     assert QApplication.instance() is qtApp
 
 
-def testUsesFramelessWindow(overlayWindow: OverlayWindow) -> None:
+def test_uses_frameless_window(overlayWindow: OverlayWindow) -> None:
     """창 테두리와 제목 표시줄을 제거하는 플래그를 확인한다."""
     assert overlayWindow.windowFlags() & Qt.WindowType.FramelessWindowHint
 
 
-def testUsesTranslucentBackground(overlayWindow: OverlayWindow) -> None:
+def test_uses_translucent_background(overlayWindow: OverlayWindow) -> None:
     """창에 투명 배경 속성이 적용되는지 확인한다."""
     assert overlayWindow.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
 
 
-def testRendersWithoutBackgroundOrBorder(overlayWindow: OverlayWindow) -> None:
+def test_renders_without_background_or_border(overlayWindow: OverlayWindow) -> None:
     """자동 배경 채우기나 스타일시트 없이 모든 픽셀이 투명한지 확인한다."""
     assert not overlayWindow.autoFillBackground()
     assert not overlayWindow.styleSheet()
@@ -69,33 +51,33 @@ def testRendersWithoutBackgroundOrBorder(overlayWindow: OverlayWindow) -> None:
     )
 
 
-def testIsIndependentTopLevelWindow(overlayWindow: OverlayWindow) -> None:
+def test_is_independent_top_level_window(overlayWindow: OverlayWindow) -> None:
     """오버레이가 부모 위젯 없이 독립적인 최상위 창으로 생성되는지 확인한다."""
     assert overlayWindow.parentWidget() is None
     assert overlayWindow.isWindow()
 
 
-def testStaysOnTop(overlayWindow: OverlayWindow) -> None:
+def test_stays_on_top(overlayWindow: OverlayWindow) -> None:
     """일반 창보다 위에 표시하는 플래그를 확인한다."""
     assert overlayWindow.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
 
 
-def testRejectsWindowFocus(overlayWindow: OverlayWindow) -> None:
+def test_rejects_window_focus(overlayWindow: OverlayWindow) -> None:
     """창 시스템에 오버레이의 입력 포커스 비수용을 알리는 플래그를 확인한다."""
     assert overlayWindow.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus
 
 
-def testShowsWithoutActivating(overlayWindow: OverlayWindow) -> None:
+def test_shows_without_activating(overlayWindow: OverlayWindow) -> None:
     """창을 표시할 때 활성화하지 않는 속성을 확인한다."""
     assert overlayWindow.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
 
 
-def testRejectsWidgetFocus(overlayWindow: OverlayWindow) -> None:
+def test_rejects_widget_focus(overlayWindow: OverlayWindow) -> None:
     """위젯이 키보드 포커스를 받지 않는 정책을 확인한다."""
     assert overlayWindow.focusPolicy() == Qt.FocusPolicy.NoFocus
 
 
-def testKeepsMouseInputAvailable(overlayWindow: OverlayWindow) -> None:
+def test_keeps_mouse_input_available(overlayWindow: OverlayWindow) -> None:
     """창이나 위젯 수준에서 마우스 입력 전달을 막지 않는지 확인한다."""
     assert not overlayWindow.windowFlags() & Qt.WindowType.WindowTransparentForInput
     assert not overlayWindow.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -113,7 +95,9 @@ def pngPath(tmp_path: Path) -> Path:
     return imagePath
 
 
-def testRendersPngAtOriginalSizeWithAlpha(overlayWindow: OverlayWindow, pngPath: Path) -> None:
+def test_renders_png_at_original_size_with_alpha(
+    overlayWindow: OverlayWindow, pngPath: Path
+) -> None:
     """파일명과 관계없이 원본 크기, 색상과 투명도를 유지하는지 확인한다."""
     overlayWindow.setImage(pngPath)
 
@@ -126,7 +110,7 @@ def testRendersPngAtOriginalSizeWithAlpha(overlayWindow: OverlayWindow, pngPath:
     assert rendered.pixelColor(12, 6) == QColor(0, 0, 255, 128)
 
 
-def testRefreshesVisibleOverlayWhenSameFileIsReplaced(
+def test_refreshes_visible_overlay_when_same_file_is_replaced(
     overlayWindow: OverlayWindow, qtApp: QApplication, pngPath: Path
 ) -> None:
     """같은 파일을 여러 번 갱신해도 표시 중인 창에 이전 픽셀이 남지 않는지 확인한다."""
@@ -150,7 +134,7 @@ def testRefreshesVisibleOverlayWhenSameFileIsReplaced(
 
 
 @pytest.mark.parametrize("imageFormat", ("PNG", "BMP"))
-def testResizesOverlayToReplacementImage(
+def test_resizes_overlay_to_replacement_image(
     overlayWindow: OverlayWindow, pngPath: Path, tmp_path: Path, imageFormat: str
 ) -> None:
     """다른 비율의 지원 이미지로 교체하면 창 크기와 내용이 바뀌는지 확인한다."""
@@ -169,7 +153,7 @@ def testResizesOverlayToReplacementImage(
     assert rendered.pixelColor(rendered.rect().center()) == color
 
 
-def testMissingFileKeepsCurrentImage(
+def test_missing_file_keeps_current_image(
     overlayWindow: OverlayWindow, pngPath: Path, tmp_path: Path
 ) -> None:
     """파일이 없을 때 경로 오류를 알리고 현재 이미지를 유지하는지 확인한다."""
@@ -191,7 +175,7 @@ def testMissingFileKeepsCurrentImage(
         pytest.param(b"unsupported image data", id="unsupported-format"),
     ),
 )
-def testUndecodableFileKeepsCurrentImage(
+def test_undecodable_file_keeps_current_image(
     overlayWindow: OverlayWindow, pngPath: Path, tmp_path: Path, imageData: bytes
 ) -> None:
     """손상되거나 해석할 수 없는 파일을 거부하고 현재 이미지를 유지하는지 확인한다."""
@@ -207,7 +191,7 @@ def testUndecodableFileKeepsCurrentImage(
     assert overlayWindow.grab().toImage() == previousImage
 
 
-def testMainWindowPreparesHiddenStandaloneOverlay(mainWindow: MainWindow) -> None:
+def test_main_window_prepares_hidden_standalone_overlay(mainWindow: MainWindow) -> None:
     """메인 창의 오버레이는 독립 창이며 앱 시작 시 숨겨져 있는지 확인한다."""
     overlay = mainWindow.overlayWindow
     assert isinstance(overlay, OverlayWindow)
@@ -220,7 +204,7 @@ def testMainWindowPreparesHiddenStandaloneOverlay(mainWindow: MainWindow) -> Non
     assert overlay.isHidden()
 
 
-def testMainWindowReusesOverlayAcrossShowAndHide(mainWindow: MainWindow) -> None:
+def test_main_window_reuses_overlay_across_show_and_hide(mainWindow: MainWindow) -> None:
     """표시와 숨김을 반복 호출해도 같은 오버레이를 사용하는지 확인한다."""
     overlay = mainWindow.overlayWindow
     mainWindow.show()
@@ -237,7 +221,7 @@ def testMainWindowReusesOverlayAcrossShowAndHide(mainWindow: MainWindow) -> None
         assert mainWindow.overlayWindow is overlay
 
 
-def testShowingHiddenOverlayKeepsImage(mainWindow: MainWindow, pngPath: Path) -> None:
+def test_showing_hidden_overlay_keeps_image(mainWindow: MainWindow, pngPath: Path) -> None:
     """오버레이를 숨겼다가 다시 표시해도 기존 이미지가 유지되는지 확인한다."""
     overlay = mainWindow.overlayWindow
     overlay.setImage(pngPath)
@@ -253,7 +237,7 @@ def testShowingHiddenOverlayKeepsImage(mainWindow: MainWindow, pngPath: Path) ->
 
 
 @pytest.mark.parametrize("showOverlay", (True, False), ids=("shown", "hidden"))
-def testClosingMainWindowAlsoClosesOverlay(mainWindow: MainWindow, showOverlay: bool) -> None:
+def test_closing_main_window_also_closes_overlay(mainWindow: MainWindow, showOverlay: bool) -> None:
     """표시와 숨김 이후 메인 창을 닫으면 오버레이도 닫히는지 확인한다."""
     mainWindow.show()
     mainWindow.showOverlay()
@@ -270,7 +254,9 @@ def testClosingMainWindowAlsoClosesOverlay(mainWindow: MainWindow, showOverlay: 
     assert overlay.isHidden()
 
 
-def testDirectApplicationExitClosesOverlay(mainWindow: MainWindow, qtApp: QApplication) -> None:
+def test_direct_application_exit_closes_overlay(
+    mainWindow: MainWindow, qtApp: QApplication
+) -> None:
     """앱이 메인 창을 닫지 않고 직접 종료해도 오버레이가 닫히는지 확인한다."""
     mainWindow.show()
     mainWindow.showOverlay()
