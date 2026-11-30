@@ -1,0 +1,39 @@
+"""generate()가 FrameMeta 세 칸을 돌려주고 프레임 6장을 만드는지 확인한다."""
+
+import json
+
+import pytest
+from PIL import Image
+
+from image_pipeline import generate
+from shared.mock import MOCK_DIR
+from shared.schemas import FRAME_SIZE_PX, FrameMeta, PipelineInput
+
+
+def loadPipelineInputs() -> list[PipelineInput]:
+    rows = json.loads((MOCK_DIR / "pipeline_inputs.json").read_text(encoding="utf-8"))
+    return [PipelineInput.model_validate(row) for row in rows]
+
+
+@pytest.mark.parametrize("pipelineInput", loadPipelineInputs(), ids=lambda item: item.id)
+def test_generate_returns_frame_meta(pipelineInput, tmp_path):
+    meta = generate(pipelineInput, framesDir=tmp_path / "frames", debugDir=tmp_path / "debug")
+
+    assert isinstance(meta, FrameMeta)
+    assert set(meta.model_dump()) == {"id", "category", "frame_dir"}
+    assert meta.id == pipelineInput.id
+    assert meta.category == pipelineInput.category
+    frameDir = tmp_path / "frames" / meta.frame_dir.removeprefix("generated/frames/")
+    for fileName in meta.frameNames():
+        with Image.open(frameDir / fileName) as image:
+            assert image.size == (FRAME_SIZE_PX, FRAME_SIZE_PX)
+            assert image.mode == "RGBA"
+
+
+def test_missing_photo_is_recorded_inside_c(tmp_path):
+    pipelineInput = PipelineInput(id="9ccf09229f5bec78", category="disaster", image_url=None)
+    meta = generate(pipelineInput, framesDir=tmp_path / "frames", debugDir=tmp_path / "debug")
+
+    record = json.loads((tmp_path / "debug" / meta.id / "result.json").read_text(encoding="utf-8"))
+    assert record["source"] == "default"
+    assert record["photo_error"] == "no_image"
