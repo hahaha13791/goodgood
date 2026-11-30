@@ -21,4 +21,10 @@ $venvPython = '.\.venv\Scripts\python.exe'
 - `tests/desktop/`에 데스크톱 테스트를 둡니다.
 - `desktop/data/`는 Git에서 제외되는 개인 설정 및 임시 데이터 경로입니다.
 
+## A 파트 앱 실행
+
+```powershell
+.\.venv\Scripts\python.exe -m desktop.main
+```
+
 [팀 코드 컨벤션](https://github.com/hahaha13791/goodgood/discussions/11)
