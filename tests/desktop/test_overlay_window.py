@@ -66,6 +66,32 @@ def testIsIndependentTopLevelWindow(overlayWindow: OverlayWindow) -> None:
     assert overlayWindow.isWindow()
 
 
+def testStaysOnTop(overlayWindow: OverlayWindow) -> None:
+    """일반 창보다 위에 표시하는 플래그를 확인한다."""
+    assert overlayWindow.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
+
+
+def testRejectsWindowFocus(overlayWindow: OverlayWindow) -> None:
+    """창 시스템에 오버레이의 입력 포커스 비수용을 알리는 플래그를 확인한다."""
+    assert overlayWindow.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus
+
+
+def testShowsWithoutActivating(overlayWindow: OverlayWindow) -> None:
+    """창을 표시할 때 활성화하지 않는 속성을 확인한다."""
+    assert overlayWindow.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+
+
+def testRejectsWidgetFocus(overlayWindow: OverlayWindow) -> None:
+    """위젯이 키보드 포커스를 받지 않는 정책을 확인한다."""
+    assert overlayWindow.focusPolicy() == Qt.FocusPolicy.NoFocus
+
+
+def testKeepsMouseInputAvailable(overlayWindow: OverlayWindow) -> None:
+    """창이나 위젯 수준에서 마우스 입력 전달을 막지 않는지 확인한다."""
+    assert not overlayWindow.windowFlags() & Qt.WindowType.WindowTransparentForInput
+    assert not overlayWindow.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+
 @pytest.fixture
 def pngPath(tmp_path: Path) -> Path:
     """투명, 반투명, 불투명 픽셀이 포함된 직사각형 PNG를 생성한다."""
