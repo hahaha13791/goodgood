@@ -1,11 +1,13 @@
 """② rembg 배경 제거·마스크 정리, ③ 인물 실루엣.
 
-순서: removeBackground → (인물이면) makeSilhouette
+순서: removeBackground → cleanCutout → (인물이면) makeSilhouette
 """
 
 import logging
 import threading
 
+import cv2
+import numpy as np
 from PIL import Image
 
 from image_pipeline.config import loadPipelineConfig
@@ -90,6 +92,67 @@ def removeBackground(photo: Image.Image) -> Image.Image:
     result = rgbPhoto.copy()
     result.putalpha(mask.convert("L"))
     return result
+
+
+def cleanCutout(cutImage: Image.Image) -> Image.Image:
+    """배경 제거 결과를 정리한다: 가장 큰 덩어리만 남기고 작은 구멍을 메운 뒤, 대상 크기로 잘라
+    여백을 둔 정사각형 가운데에 놓는다. 대상은 불투명, 나머지는 완전히 투명하게 만든다.
+
+    대상이 사진 넓이의 min_cutout_ratio보다 작거나 긴 변이 min_cutout_side_px보다 짧으면
+    cutout_too_small, 사진 넓이의 max_cutout_ratio보다 크면(배경을 거의 못 지움) low_quality.
+    """
+    config = loadPipelineConfig()
+    pixels = np.asarray(cutImage.convert("RGBA"))
+    alpha = pixels[..., 3]
+    # 주의: 모델에 따라 대상 일부(흰 눈사람 몸통, 연한 막대 등)를 반투명으로 남긴다. 불투명만
+    # 세면 대상이 반쯤 사라져서, 꽤 투명한 부분까지 대상으로 본다. 근거는 docs/rembg_model_comparison.md
+    mask = (alpha >= config["cutout_alpha_threshold"]).astype(np.uint8)
+    count, labels, _, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    if count <= 1:
+        raise StageError("cutout_too_small", "배경 제거 뒤 남은 대상이 없음")
+    # 덩어리는 픽셀 수가 아니라 투명도의 합으로 고른다. 넓게 퍼진 옅은 안개보다
+    # 불투명한 대상이 남게 하려는 것.
+    # TODO(#45): 막대그래프처럼 떨어진 조각이 여러 개인 대상은 한 조각만 남는다. 품질 검사에서 다룬다.
+    alphaSums = np.bincount(labels.ravel(), weights=alpha.ravel(), minlength=count)
+    largest = 1 + int(np.argmax(alphaSums[1:]))
+    mask = _fillSmallHoles((labels == largest).astype(np.uint8), config["max_hole_fill_ratio"])
+
+    areaRatio = float(mask.mean())
+    if areaRatio < config["min_cutout_ratio"]:
+        raise StageError("cutout_too_small", f"대상이 너무 작음: 사진의 {areaRatio:.1%}")
+    if areaRatio > config["max_cutout_ratio"]:
+        raise StageError("low_quality", f"배경을 거의 못 지움: 사진의 {areaRatio:.1%}")
+    left, top, width, height = cv2.boundingRect(mask)
+    if max(width, height) < config["min_cutout_side_px"]:
+        # 작은 사진 속 작은 대상은 프레임(256px)으로 키우면 뭉개진다
+        raise StageError("cutout_too_small", f"대상이 너무 작음: {width}x{height}px")
+
+    cleaned = pixels.copy()
+    cleaned[..., 3] = mask * 255
+    marginPx = round(max(width, height) * config["cutout_margin_ratio"])
+    sidePx = max(width, height) + 2 * marginPx
+    canvas = Image.new("RGBA", (sidePx, sidePx), (0, 0, 0, 0))
+    subject = Image.fromarray(cleaned[top : top + height, left : left + width], "RGBA")
+    canvas.paste(subject, ((sidePx - width) // 2, (sidePx - height) // 2))
+    return canvas
+
+
+def _fillSmallHoles(mask: np.ndarray, maxHoleRatio: float) -> np.ndarray:
+    """대상 안쪽의 작은 구멍(바깥과 이어지지 않은 빈 곳)을 메운다.
+
+    대상 넓이의 maxHoleRatio보다 큰 구멍은 진짜 빈 곳(고리 가운데, 막대 사이)일 수 있어서 둔다.
+    """
+    padded = np.pad(mask, 1)  # 테두리를 비워 바깥 배경이 한 덩어리로 이어지게 한다
+    reached = padded.copy()
+    floodMask = np.zeros((padded.shape[0] + 2, padded.shape[1] + 2), np.uint8)
+    cv2.floodFill(reached, floodMask, (0, 0), 1)
+    holes = (reached == 0).astype(np.uint8)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(holes, connectivity=4)
+    # 주의: 구멍마다 사진 전체를 훑으면 그물 같은 사진에서 수십 초가 걸린다. 크기 표로 한 번에 채운다.
+    isSmallHole = stats[:, cv2.CC_STAT_AREA] <= mask.sum() * maxHoleRatio
+    isSmallHole[0] = False  # 0번은 구멍이 아닌 곳
+    padded[isSmallHole[labels]] = 1
+    return padded[1:-1, 1:-1]
 
 
 def _runRembg(photo: Image.Image, session) -> Image.Image:

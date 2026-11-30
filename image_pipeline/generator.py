@@ -163,7 +163,10 @@ def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
     photo = fetch.preparePhoto(photo)
     context.saveDebug("input", photo)
     cutImage = cutout.removeBackground(photo)
+    # 정리 단계에서 걸려도 rembg가 남긴 것을 볼 수 있게 먼저 저장한다
     context.saveDebug("cutout", cutImage)
+    cleanImage = cutout.cleanCutout(cutImage)
+    context.saveDebug("clean", cleanImage)
     # TODO(#41): 선 그림부터 렌더링까지 단계를 여기에 연결한다.
     raise StageError("internal", "사진 파이프라인 단계가 아직 없음")
 
