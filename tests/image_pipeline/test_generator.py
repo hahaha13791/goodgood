@@ -13,12 +13,6 @@ from shared.mock import MOCK_DIR
 from shared.schemas import FRAME_SIZE_PX, FrameMeta, PipelineInput
 
 
-@pytest.fixture(autouse=True)
-def waitForWorker():
-    """앞 테스트가 시간 초과로 남긴 작업이 끝난 뒤에 시작한다. 작업 스레드는 하나뿐이다."""
-    generator._WORKER.submit(lambda: None).result(timeout=10)
-
-
 def setShortDeadline(monkeypatch, seconds: float) -> None:
     """사진·AI 경로에 주는 시간을 seconds로 줄인다."""
     monkeypatch.setattr(generator, "GENERATE_TIMEOUT_SEC", seconds + 0.2)
