@@ -12,7 +12,13 @@
   "dark_photo_mean": 90,
   "clahe_clip_limit": 2.0,
   "min_quality": 0.5,
-  "rembg_model": "isnet-general-use",
+  "rembg_model": "u2net",
+  "cutout_alpha_threshold": 20,
+  "min_cutout_ratio": 0.02,
+  "max_cutout_ratio": 0.9,
+  "min_cutout_side_px": 64,
+  "max_hole_fill_ratio": 0.05,
+  "cutout_margin_ratio": 0.1,
   "edge_sigma": 0.33,
   "min_contour_length_px": 20
 }

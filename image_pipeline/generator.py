@@ -20,7 +20,7 @@ from PIL import Image
 
 from image_pipeline.config import ASSETS_DIR, loadPipelineConfig
 from image_pipeline.context import Deadline, StageContext, StageError
-from image_pipeline.processors import ai_image, fetch, placeholder
+from image_pipeline.processors import ai_image, cutout, fetch, placeholder
 from image_pipeline.record import DEBUG_DIR, FailReason, Record, Source, writeRecord
 from shared.config import FRAMES_DIR
 from shared.schemas import (
@@ -152,7 +152,7 @@ def _tryPath(source: Source, makeFrames, context: StageContext, record: Record):
 
 
 def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
-    """사진 → 배경 제거 → 선 → SVG → 스타일 → 프레임 → PNG. 지금은 사진 받기·거르기·보정까지만 있다."""
+    """사진 → 배경 제거 → 선 → SVG → 스타일 → 프레임 → PNG. 지금은 배경 제거까지만 있다."""
     pipelineInput = context.pipelineInput
     if not pipelineInput.image_url:
         raise StageError("no_image", "image_url 없음")
@@ -162,7 +162,12 @@ def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
     fetch.checkPhoto(photo)
     photo = fetch.preparePhoto(photo)
     context.saveDebug("input", photo)
-    # TODO(#41): 배경 제거부터 렌더링까지 단계를 여기에 연결한다.
+    cutImage = cutout.removeBackground(photo)
+    # 정리 단계에서 걸려도 rembg가 남긴 것을 볼 수 있게 먼저 저장한다
+    context.saveDebug("cutout", cutImage)
+    cleanImage = cutout.cleanCutout(cutImage)
+    context.saveDebug("clean", cleanImage)
+    # TODO(#41): 선 그림부터 렌더링까지 단계를 여기에 연결한다.
     raise StageError("internal", "사진 파이프라인 단계가 아직 없음")
 
 
