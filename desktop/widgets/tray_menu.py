@@ -80,9 +80,13 @@ class SystemTray(QObject):
         menu.addSeparator()
         menu.addAction("앱 종료", self._app.quit)
 
+        overlay = window.overlayWindow
+        overlay.visibilityChanged.connect(showAction.setDisabled)
+        overlay.visibilityChanged.connect(hideAction.setEnabled)
+
         def syncActions() -> None:
             """현재 오버레이와 뉴스 표시 상태에서 실행할 수 있는 항목을 활성화한다."""
-            overlayVisible = window.overlayWindow.isVisible()
+            overlayVisible = overlay.isVisible()
             newsPaused = window.isNewsDisplayPaused()
             showAction.setEnabled(not overlayVisible)
             hideAction.setEnabled(overlayVisible)

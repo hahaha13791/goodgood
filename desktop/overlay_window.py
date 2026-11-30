@@ -2,13 +2,15 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QCloseEvent, QImage, QPainter, QPaintEvent, QShowEvent
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QCloseEvent, QHideEvent, QImage, QPainter, QPaintEvent, QShowEvent
 from PySide6.QtWidgets import QWidget
 
 
 class OverlayWindow(QWidget):
     """부모 위젯 없이 생성되는 투명한 최상위 창."""
+
+    visibilityChanged = Signal(bool)
 
     def __init__(self) -> None:
         """이미 생성된 QApplication에서 포커스를 받지 않는 투명 창을 초기화한다."""
@@ -36,9 +38,15 @@ class OverlayWindow(QWidget):
         self._closed = event.isAccepted()
 
     def showEvent(self, event: QShowEvent) -> None:
-        """다시 표시된 오버레이가 다음 닫기 요청을 처리할 수 있게 한다."""
+        """다음 닫기 요청을 받을 수 있게 하고 실제 표시 상태를 알린다."""
         super().showEvent(event)
         self._closed = False
+        self.visibilityChanged.emit(self.isVisible())
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        """오버레이를 숨겼을 때 실제 표시 상태를 알린다."""
+        super().hideEvent(event)
+        self.visibilityChanged.emit(self.isVisible())
 
     def setImage(self, imagePath: str | Path) -> None:
         """파일의 이미지를 원본 크기로 표시하고, 읽기 실패 시 기존 이미지를 유지한다.
