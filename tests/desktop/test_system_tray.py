@@ -102,11 +102,11 @@ def _findAction(menu: QMenu, text: str) -> QAction:
     return action
 
 
-def _writeOverlayImage(imagePath: Path) -> QImage:
+def _writeOverlayImage(imagePath: Path, color: Qt.GlobalColor = Qt.GlobalColor.red) -> QImage:
     """투명 배경과 불투명 픽셀이 있는 PNG 원본을 저장한다."""
     image = QImage(11, 7, QImage.Format.Format_ARGB32)
     image.fill(Qt.GlobalColor.transparent)
-    image.setPixelColor(2, 3, Qt.GlobalColor.red)
+    image.setPixelColor(2, 3, color)
     assert image.save(str(imagePath), "PNG")
     return image
 
@@ -144,12 +144,18 @@ def test_start_creates_visible_tray_icon_with_context_menu(
         "오버레이 표시",
         "오버레이 숨기기",
         None,
+        "뉴스 표시 일시정지",
+        "뉴스 표시 재개",
+        None,
         "앱 종료",
     ]
     assert _findAction(menu, "메인 창 열기").isEnabled()
     assert _findAction(menu, "앱 종료").isEnabled()
     assert _findAction(menu, "오버레이 표시").isEnabled() == (not overlayVisible)
     assert _findAction(menu, "오버레이 숨기기").isEnabled() == overlayVisible
+    assert not mainWindow.isNewsDisplayPaused()
+    assert _findAction(menu, "뉴스 표시 일시정지").isEnabled()
+    assert not _findAction(menu, "뉴스 표시 재개").isEnabled()
 
 
 @pytest.mark.parametrize("useWindowIcon", (True, False), ids=("window", "application"))
@@ -277,6 +283,162 @@ def test_overlay_actions_preserve_the_existing_overlay_in_the_background(
         assert not hideAction.isEnabled()
 
     assert trayIcons[0].isVisible()
+
+
+@pytest.mark.parametrize("overlayVisible", (False, True), ids=("hidden", "shown"))
+def test_news_actions_pause_and_resume_independently_of_window_visibility(
+    systemTray: SystemTray,
+    trayIcons: list[QSystemTrayIcon],
+    mainWindow: MainWindow,
+    overlayVisible: bool,
+) -> None:
+    """백그라운드에서 중복 요청과 오버레이 제어에 관계없이 뉴스 상태를 유지한다."""
+    assert systemTray.start()
+    mainWindow.show()
+    if overlayVisible:
+        mainWindow.showOverlay()
+    mainWindow.close()
+    overlay = mainWindow.overlayWindow
+    menu = trayIcons[0].contextMenu()
+    assert menu is not None
+    pauseAction = _findAction(menu, "뉴스 표시 일시정지")
+    resumeAction = _findAction(menu, "뉴스 표시 재개")
+
+    pauseAction.trigger()
+    assert mainWindow.isNewsDisplayPaused()
+    assert not pauseAction.isEnabled()
+    assert resumeAction.isEnabled()
+    assert mainWindow.isHidden()
+    assert overlay.isVisible() == overlayVisible
+
+    mainWindow.pauseNewsDisplay()
+    assert mainWindow.isNewsDisplayPaused()
+    _findAction(menu, "메인 창 열기").trigger()
+    assert mainWindow.isVisible()
+    assert mainWindow.isNewsDisplayPaused()
+    assert mainWindow.close()
+    assert mainWindow.isHidden()
+    assert mainWindow.isNewsDisplayPaused()
+    assert overlay.isVisible() == overlayVisible
+
+    overlayAction = "오버레이 숨기기" if overlayVisible else "오버레이 표시"
+    _findAction(menu, overlayAction).trigger()
+    assert overlay.isVisible() == (not overlayVisible)
+    assert mainWindow.isNewsDisplayPaused()
+    assert resumeAction.isEnabled()
+
+    resumeAction.trigger()
+    assert not mainWindow.isNewsDisplayPaused()
+    assert pauseAction.isEnabled()
+    assert not resumeAction.isEnabled()
+    assert overlay.isVisible() == (not overlayVisible)
+    assert mainWindow.isHidden()
+
+    mainWindow.resumeNewsDisplay()
+    assert not mainWindow.isNewsDisplayPaused()
+    assert mainWindow.overlayWindow is overlay
+    assert trayIcons[0].isVisible()
+
+
+def test_opening_menu_refreshes_actions_after_external_news_pause_and_resume(
+    systemTray: SystemTray, trayIcons: list[QSystemTrayIcon], mainWindow: MainWindow
+) -> None:
+    """다른 경로로 뉴스 상태가 바뀌면 현재 상태에 맞게 메뉴를 갱신한다."""
+    mainWindow.pauseNewsDisplay()
+    assert systemTray.start()
+    menu = trayIcons[0].contextMenu()
+    assert menu is not None
+    pauseAction = _findAction(menu, "뉴스 표시 일시정지")
+    resumeAction = _findAction(menu, "뉴스 표시 재개")
+    assert not pauseAction.isEnabled()
+    assert resumeAction.isEnabled()
+
+    mainWindow.resumeNewsDisplay()
+    menu.popup(QPoint(10, 10))
+    assert menu.isVisible()
+    assert pauseAction.isEnabled()
+    assert not resumeAction.isEnabled()
+    menu.hide()
+
+    mainWindow.pauseNewsDisplay()
+    menu.popup(QPoint(10, 10))
+    assert menu.isVisible()
+    assert not pauseAction.isEnabled()
+    assert resumeAction.isEnabled()
+    menu.hide()
+
+
+def test_paused_news_updates_keep_the_current_image_until_a_new_update(
+    mainWindow: MainWindow, tmp_path: Path
+) -> None:
+    """정지 중 요청은 건너뛰고 재개 후 새 갱신부터 이미지를 바꾼다."""
+    firstPath = tmp_path / "first.png"
+    skippedPath = tmp_path / "skipped.png"
+    nextPath = tmp_path / "next.png"
+    missingPath = tmp_path / "missing.png"
+    firstImage = _writeOverlayImage(firstPath)
+    _writeOverlayImage(skippedPath, Qt.GlobalColor.green)
+    nextImage = _writeOverlayImage(nextPath, Qt.GlobalColor.blue)
+    overlay = mainWindow.overlayWindow
+
+    assert mainWindow.updateNewsImage(firstPath)
+    assert overlay.isHidden()
+    mainWindow.showOverlay()
+    assert _renderOverlay(overlay) == firstImage
+
+    mainWindow.pauseNewsDisplay()
+    assert not mainWindow.updateNewsImage(skippedPath)
+    assert not mainWindow.updateNewsImage(missingPath)
+    assert overlay.isVisible()
+    assert _renderOverlay(overlay) == firstImage
+
+    mainWindow.resumeNewsDisplay()
+    assert overlay.isVisible()
+    assert _renderOverlay(overlay) == firstImage
+    with pytest.raises(FileNotFoundError):
+        mainWindow.updateNewsImage(missingPath)
+    assert _renderOverlay(overlay) == firstImage
+
+    mainWindow.hideOverlay()
+    assert mainWindow.updateNewsImage(nextPath)
+    assert overlay.isHidden()
+    mainWindow.showOverlay()
+    assert _renderOverlay(overlay) == nextImage
+
+
+def test_quit_action_cleans_up_while_news_is_paused(
+    qtApp: QApplication,
+    systemTray: SystemTray,
+    trayIcons: list[QSystemTrayIcon],
+    mainWindow: MainWindow,
+) -> None:
+    """일시정지 상태에서도 트레이로 앱을 종료하고 다음 창은 기본 상태로 시작한다."""
+    assert systemTray.start()
+    mainWindow.showOverlay()
+    overlay = mainWindow.overlayWindow
+    closeEvents = CloseEventCounter(overlay)
+    icon = trayIcons[0]
+    menu = icon.contextMenu()
+    assert menu is not None
+    _findAction(menu, "뉴스 표시 일시정지").trigger()
+    assert mainWindow.isNewsDisplayPaused()
+    assert overlay.isVisible()
+    assert mainWindow.isHidden()
+
+    assert _runUntilQuit(qtApp, _findAction(menu, "앱 종료").trigger) == 0
+    assert overlay.isHidden()
+    assert closeEvents.count == 1
+    assert not icon.isVisible()
+    assert qtApp.quitOnLastWindowClosed()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert not isValid(icon)
+    assert not isValid(menu)
+
+    nextWindow = MainWindow()
+    try:
+        assert not nextWindow.isNewsDisplayPaused()
+    finally:
+        nextWindow.close()
 
 
 def test_closing_main_window_preserves_background_loop_and_overlay_image(
