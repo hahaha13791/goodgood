@@ -1,0 +1,29 @@
+# 설치:  pip install -r requirements.txt   (가상환경을 켠 뒤, 저장소 루트에서)
+# 새 라이브러리를 추가하면 같은 커밋에 이 파일도 고칩니다.  예) chore: rembg 의존성 추가 #13
+
+# ── 공통 ──
+pydantic
+httpx
+python-dotenv
+
+# ── A 데스크톱 앱 (C의 SVG → PNG 렌더에도 사용) ──
+PySide6
+
+# ── B 서버·수집·분석 ──
+fastapi
+uvicorn
+apscheduler
+feedparser
+beautifulsoup4
+# 분석 AI SDK는 모델을 정한 뒤 추가
+
+# ── C 이미지 자동화 ──
+pillow
+numpy
+opencv-python-headless  # 일반 opencv-python은 PySide6와 Qt가 충돌할 수 있어 headless 판 사용
+rembg[cpu]
+
+# ── 개발 도구 ──
+ruff
+pre-commit
+pytest

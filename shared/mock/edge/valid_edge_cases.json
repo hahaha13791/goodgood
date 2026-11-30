@@ -1,0 +1,310 @@
+[
+  {
+    "case": "pipeline_minimal",
+    "model": "PipelineInput",
+    "who": "B·C",
+    "why": "선택 칸 생략 → 기본값(빈 사물, thing, 후보 [], 사진 null)",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life"
+    }
+  },
+  {
+    "case": "pipeline_three_candidates",
+    "model": "PipelineInput",
+    "who": "B·C",
+    "why": "후보 최대 3개",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "ice",
+        "umbrella"
+      ],
+      "image_url": "shared/mock/photos/snowman.jpg"
+    }
+  },
+  {
+    "case": "pipeline_empty_object_with_candidates",
+    "model": "PipelineInput",
+    "who": "C",
+    "why": "대표 사물 없이 후보만",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow"
+      ],
+      "image_url": "shared/mock/photos/snowman.jpg"
+    }
+  },
+  {
+    "case": "pipeline_https_image",
+    "model": "PipelineInput",
+    "who": "C",
+    "why": "https 사진",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "image_url": "https://example.com/og/snow.jpg"
+    }
+  },
+  {
+    "case": "pipeline_extra_field",
+    "model": "PipelineInput",
+    "who": "B·C",
+    "why": "모르는 칸은 무시됨",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "image_url": "shared/mock/photos/snowman.jpg",
+      "keyword": "첫눈"
+    }
+  },
+  {
+    "case": "frame_dir_shared_folder",
+    "model": "FrameMeta",
+    "who": "C·B",
+    "why": "재사용 공용 폴더 (하위 폴더)",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "frame_dir": "generated/frames/library/snowman"
+    }
+  },
+  {
+    "case": "frame_dir_windows_slash",
+    "model": "FrameMeta",
+    "who": "C·B",
+    "why": "역슬래시·끝 슬래시 → 스키마가 정리",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "frame_dir": "generated\\frames\\06a87cd6e52b2d42\\"
+    }
+  },
+  {
+    "case": "frame_dir_regenerated",
+    "model": "FrameMeta",
+    "who": "C·B",
+    "why": "같은 id 재생성 → 새 폴더",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "frame_dir": "generated/frames/06a87cd6e52b2d42_2"
+    }
+  },
+  {
+    "case": "next_all_optional_empty",
+    "model": "NextItem",
+    "who": "A",
+    "why": "매체·시각·요약 모두 비어 있음",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "title": "서울 올해 첫눈 관측…평년보다 일주일 빨라",
+      "source": null,
+      "published_at": null,
+      "url": "https://example.com/news/1000",
+      "summary": "",
+      "frames_url": "/frames/06a87cd6e52b2d42/"
+    }
+  },
+  {
+    "case": "next_long_title",
+    "model": "NextItem",
+    "who": "A",
+    "why": "제목 280자 넘음 (말줄임 처리)",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "title": "아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 아주 긴 제목 ",
+      "source": "예시일보",
+      "published_at": "2026-11-24T08:00:00+09:00",
+      "url": "https://example.com/news/1000",
+      "summary": "서울에 평년보다 일주일 이른 첫눈이 내렸다.",
+      "frames_url": "/frames/06a87cd6e52b2d42/"
+    }
+  },
+  {
+    "case": "next_emoji_title",
+    "model": "NextItem",
+    "who": "A",
+    "why": "이모지·따옴표·꺾쇠",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "title": "첫눈 ❄️☃️ \"서울\" & '경기' <속보>",
+      "source": "예시일보",
+      "published_at": "2026-11-24T08:00:00+09:00",
+      "url": "https://example.com/news/1000",
+      "summary": "서울에 평년보다 일주일 이른 첫눈이 내렸다.",
+      "frames_url": "/frames/06a87cd6e52b2d42/"
+    }
+  },
+  {
+    "case": "next_multiline_summary",
+    "model": "NextItem",
+    "who": "A",
+    "why": "요약에 줄바꿈",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "title": "서울 올해 첫눈 관측…평년보다 일주일 빨라",
+      "source": "예시일보",
+      "published_at": "2026-11-24T08:00:00+09:00",
+      "url": "https://example.com/news/1000",
+      "summary": "첫 줄\n둘째 줄\n\n넷째 줄",
+      "frames_url": "/frames/06a87cd6e52b2d42/"
+    }
+  },
+  {
+    "case": "next_url_query",
+    "model": "NextItem",
+    "who": "A",
+    "why": "쿼리·해시가 붙은 원문 주소",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "title": "서울 올해 첫눈 관측…평년보다 일주일 빨라",
+      "source": "예시일보",
+      "published_at": "2026-11-24T08:00:00+09:00",
+      "url": "https://example.com/news/1000?utm_source=x&id=1#top",
+      "summary": "서울에 평년보다 일주일 이른 첫눈이 내렸다.",
+      "frames_url": "/frames/06a87cd6e52b2d42/"
+    }
+  },
+  {
+    "case": "next_extra_field",
+    "model": "NextItem",
+    "who": "A",
+    "why": "옛 칸이 남아 있어도 무시",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "title": "서울 올해 첫눈 관측…평년보다 일주일 빨라",
+      "source": "예시일보",
+      "published_at": "2026-11-24T08:00:00+09:00",
+      "url": "https://example.com/news/1000",
+      "summary": "서울에 평년보다 일주일 이른 첫눈이 내렸다.",
+      "frames_url": "/frames/06a87cd6e52b2d42/",
+      "frame_count": 6,
+      "fps": 8
+    }
+  },
+  {
+    "case": "next_frames_url_shared",
+    "model": "NextItem",
+    "who": "A",
+    "why": "재사용 공용 폴더 주소",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "category": "life",
+      "object_en": "snowman",
+      "object_type": "thing",
+      "object_candidates": [
+        "snow",
+        "umbrella"
+      ],
+      "title": "서울 올해 첫눈 관측…평년보다 일주일 빨라",
+      "source": "예시일보",
+      "published_at": "2026-11-24T08:00:00+09:00",
+      "url": "https://example.com/news/1000",
+      "summary": "서울에 평년보다 일주일 이른 첫눈이 내렸다.",
+      "frames_url": "/frames/library/snowman/"
+    }
+  },
+  {
+    "case": "event_shown_twice",
+    "model": "EventIn",
+    "who": "B",
+    "why": "같은 이벤트 중복 → 204 무시",
+    "payload": {
+      "id": "06a87cd6e52b2d42",
+      "event": "shown"
+    }
+  },
+  {
+    "case": "event_unknown_id",
+    "model": "EventIn",
+    "who": "B",
+    "why": "모르는 id → 204 무시",
+    "payload": {
+      "id": "ffffffffffffffff",
+      "event": "shown"
+    }
+  },
+  {
+    "case": "health_uncollected",
+    "model": "Health",
+    "who": "A",
+    "why": "수집 전",
+    "payload": {
+      "ok": true,
+      "last_collected_at": null
+    }
+  },
+  {
+    "case": "health_degraded",
+    "model": "Health",
+    "who": "A",
+    "why": "서버 문제",
+    "payload": {
+      "ok": false,
+      "last_collected_at": "2026-11-24T19:20:00+09:00"
+    }
+  }
+]

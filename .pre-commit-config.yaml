@@ -1,0 +1,51 @@
+# 저장소 맨 위(루트)에 두는 파일입니다.
+# 규칙 설명은 kickoff/팀_컨벤션.md
+# 처음 한 번만:  pip install pre-commit  →  pre-commit install
+# 이후에는 git commit 할 때마다 자동으로 검사하고, 고칠 수 있는 건 자동으로 고칩니다.
+# 자동으로 고쳐진 경우 커밋이 한 번 멈추니, 다시 git add 하고 커밋하면 됩니다.
+
+default_install_hook_types: [pre-commit, commit-msg]
+
+repos:
+  # 1) 파이썬 코드 린트와 포맷
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+      - id: ruff-format
+
+  # 2) 파일 기본 정리와 실수 방지
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace        # 줄 끝 공백 제거
+      - id: end-of-file-fixer          # 파일 끝 줄바꿈 하나로 맞춤
+      - id: mixed-line-ending          # 줄바꿈을 LF로 통일 (Windows CRLF 섞임 방지)
+        args: [--fix=lf]
+      - id: check-yaml
+      - id: check-toml
+      - id: check-json
+      - id: check-merge-conflict       # <<<<<<< 같은 충돌 표시가 남았는지
+      - id: check-added-large-files    # 1MB 넘는 파일 커밋 막기 (생성 이미지를 실수로 올리는 것 방지)
+        args: [--maxkb=1000]
+      - id: detect-private-key         # 비밀 키 커밋 막기
+
+  # 3) 우리 팀 규칙
+  - repo: local
+    hooks:
+      - id: forbid-env-file
+        name: .env 파일은 커밋하지 않습니다 (API 키가 들어 있음)
+        language: fail
+        entry: ".env 파일은 커밋할 수 없습니다. .env.example 에 키 이름만 적어 주세요."
+        files: '(^|/)\.env(\..+)?$'
+        exclude: '(^|/)\.env\.example$'
+
+      - id: commit-message-format
+        name: "커밋 메시지 형식 확인. 예시 → feat: 뉴스 수집 기능 구현 #21"
+        language: pygrep
+        # 첫 줄이 "타입: 내용 #이슈번호" 인지 확인합니다. 타입은 feat fix refactor chore docs test style 7가지.
+        # git이 자동으로 만드는 Merge, Revert 메시지는 통과시킵니다.
+        entry: '\A(Merge |Revert |(feat|fix|refactor|chore|docs|test|style): \S[^\n]* #[0-9]+[ \t]*(\n|\Z))'
+        args: [--multiline, --negate]
+        stages: [commit-msg]

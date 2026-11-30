@@ -1,0 +1,175 @@
+[
+  {
+    "id": "06a87cd6e52b2d42",
+    "category": "life",
+    "object_en": "snowman",
+    "object_type": "thing",
+    "object_candidates": [
+      "snow",
+      "umbrella"
+    ],
+    "title": "서울 올해 첫눈 관측…평년보다 일주일 빨라",
+    "source": "예시일보",
+    "published_at": "2026-11-24T08:00:00+09:00",
+    "url": "https://example.com/news/1000",
+    "summary": "서울에 평년보다 일주일 이른 첫눈이 내렸다.",
+    "frames_url": "/frames/06a87cd6e52b2d42/"
+  },
+  {
+    "id": "26ceebc646eede96",
+    "category": "politics",
+    "object_en": "speaker",
+    "object_type": "person",
+    "object_candidates": [
+      "podium",
+      "microphone"
+    ],
+    "title": "국회 본회의서 예산안 처리 두고 공방",
+    "source": "가상뉴스",
+    "published_at": "2026-11-24T09:07:00+09:00",
+    "url": "https://example.com/news/1001",
+    "summary": "예산안 처리를 두고 여야가 본회의에서 맞섰다.",
+    "frames_url": "/frames/26ceebc646eede96/"
+  },
+  {
+    "id": "40830e50133f6705",
+    "category": "life",
+    "object_en": "tower",
+    "object_type": "place",
+    "object_candidates": [
+      "building",
+      "street light"
+    ],
+    "title": "남산서울타워, 연말 맞아 새 조명 공개",
+    "source": "샘플신문",
+    "published_at": "2026-11-24T10:14:00+09:00",
+    "url": "https://example.com/news/1002",
+    "summary": "남산서울타워가 연말 새 야간 조명을 공개했다.",
+    "frames_url": "/frames/40830e50133f6705/"
+  },
+  {
+    "id": "0a735f62c66dbc2f",
+    "category": "sports",
+    "object_en": "soccer ball",
+    "object_type": "thing",
+    "object_candidates": [
+      "trophy",
+      "stadium"
+    ],
+    "title": "대표팀, 월드컵 예선 3연승 질주",
+    "source": "예시스포츠",
+    "published_at": "2026-11-24T11:21:00+09:00",
+    "url": "https://example.com/news/1003",
+    "summary": "축구 대표팀이 월드컵 예선 3연승을 달렸다.",
+    "frames_url": "/frames/0a735f62c66dbc2f/"
+  },
+  {
+    "id": "a5c7781906de3c6d",
+    "category": "tech",
+    "object_en": "smartphone",
+    "object_type": "thing",
+    "object_candidates": [
+      "phone",
+      "camera"
+    ],
+    "title": "새 스마트폰 공개…접히는 화면 더 얇아져",
+    "source": null,
+    "published_at": null,
+    "url": "https://example.com/news/1004",
+    "summary": "화면이 더 얇게 접히는 새 스마트폰이 나왔다.",
+    "frames_url": "/frames/a5c7781906de3c6d/"
+  },
+  {
+    "id": "8d7d21242dfc8a99",
+    "category": "economy",
+    "object_en": "stock chart",
+    "object_type": "thing",
+    "object_candidates": [
+      "coin",
+      "building"
+    ],
+    "title": "코스피 2% 급등 마감…외국인 순매수",
+    "source": "가상경제",
+    "published_at": "2026-11-24T13:35:00+09:00",
+    "url": "https://example.com/news/1005",
+    "summary": "외국인 매수세로 코스피가 2% 넘게 올랐다.",
+    "frames_url": "/frames/8d7d21242dfc8a99/"
+  },
+  {
+    "id": "9ccf09229f5bec78",
+    "category": "disaster",
+    "object_en": "seismograph",
+    "object_type": "thing",
+    "object_candidates": [
+      "house",
+      "road"
+    ],
+    "title": "경북 해역서 규모 4.1 지진…피해 없어",
+    "source": "예시일보",
+    "published_at": "2026-11-24T14:42:00+09:00",
+    "url": "https://example.com/news/1006",
+    "summary": "경북 해역 규모 4.1 지진, 피해는 없었다.",
+    "frames_url": "/frames/9ccf09229f5bec78/"
+  },
+  {
+    "id": "c2e7288eb84489ea",
+    "category": "entertainment",
+    "object_en": "microphone",
+    "object_type": "thing",
+    "object_candidates": [
+      "ticket",
+      "stage"
+    ],
+    "title": "인기 가수 콘서트 티켓 1분 만에 매진",
+    "source": "연예샘플",
+    "published_at": "2026-11-24T15:49:00+09:00",
+    "url": "https://example.com/news/1007",
+    "summary": "인기 가수 콘서트 티켓이 1분 만에 매진됐다.",
+    "frames_url": "/frames/c2e7288eb84489ea/"
+  },
+  {
+    "id": "b2c14c5632d14279",
+    "category": "world",
+    "object_en": "handshake",
+    "object_type": "thing",
+    "object_candidates": [
+      "flag",
+      "podium"
+    ],
+    "title": "한미 정상회담 다음 달 개최 합의",
+    "source": "가상뉴스",
+    "published_at": "2026-11-24T16:56:00+09:00",
+    "url": "https://example.com/news/1008",
+    "summary": "한미가 다음 달 정상회담을 열기로 했다.",
+    "frames_url": "/frames/b2c14c5632d14279/"
+  },
+  {
+    "id": "d26c62d2f0b18474",
+    "category": "society",
+    "object_en": "subway train",
+    "object_type": "thing",
+    "object_candidates": [
+      "train",
+      "station"
+    ],
+    "title": "지하철 노조 내일 파업 예고…출근길 우려",
+    "source": "샘플신문",
+    "published_at": "2026-11-24T17:03:00+09:00",
+    "url": "https://example.com/news/1009",
+    "summary": "지하철 노조가 내일 파업을 예고했다.",
+    "frames_url": "/frames/d26c62d2f0b18474/"
+  },
+  {
+    "id": "185ce0df99fd6472",
+    "category": "etc",
+    "object_en": "",
+    "object_type": "thing",
+    "object_candidates": [],
+    "title": "분석 AI 응답이 깨진 경우의 기사",
+    "source": "가상뉴스",
+    "published_at": "2026-11-24T09:17:00+09:00",
+    "url": "https://example.com/news/1011",
+    "summary": "",
+    "frames_url": "/frames/185ce0df99fd6472/"
+  }
+]
