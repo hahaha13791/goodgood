@@ -1,4 +1,6 @@
-"""① 사진 받기(URL·로컬 경로), 크기 맞추기, 밝기 보정.
+"""① 사진 받기(URL·로컬 경로), 쓸 수 없는 사진 거르기, 크기 맞추기, 밝기 보정.
+
+순서: fetchPhoto → checkPhoto → preparePhoto
 
 image_url이 http(s)로 시작하면 내려받고, 아니면 저장소 루트 기준 파일 경로로 읽는다 (목업용).
 저장소 밖 경로·절대 경로·file:// 같은 다른 주소는 읽지 않는다.
@@ -22,6 +24,8 @@ logger = logging.getLogger(__name__)
 
 USER_AGENT = "news-visualizer-image-pipeline/0.1"
 CLAHE_TILE_GRID = (8, 8)
+# 흑백·로고 검사는 이 크기로 줄인 축소본에서 한다 (원본 전체를 세면 느리다).
+CHECK_THUMB_PX = 64
 
 
 def fetchPhoto(imageUrl: str, timeoutSec: float) -> Image.Image:
@@ -61,6 +65,31 @@ def decodePhoto(data: bytes) -> Image.Image:
     except Exception as error:
         # 주의: 깨진 파일에서 Pillow는 OSError 말고도 SyntaxError, struct.error 등 여러 예외를 낸다.
         raise StageError("bad_image", f"이미지로 열 수 없음: {type(error).__name__}") from error
+
+
+def checkPhoto(photo: Image.Image) -> None:
+    """그림으로 바꾸기 어려운 사진이면 StageError(bad_image). 괜찮으면 아무것도 하지 않는다."""
+    config = loadPipelineConfig()
+    if min(photo.size) < config["min_photo_px"]:
+        raise StageError("bad_image", f"사진이 너무 작음: {photo.width}x{photo.height}")
+    aspectRatio = max(photo.size) / min(photo.size)
+    if aspectRatio > config["max_photo_aspect"]:
+        # 배너·띠 광고처럼 한쪽으로 아주 긴 이미지는 가운데 대상 하나를 뽑기 어렵다.
+        raise StageError("bad_image", f"너무 길쭉한 이미지: {photo.width}x{photo.height}")
+
+    # 주의: NEAREST로 줄인다. 부드럽게 줄이면 경계에 없던 중간색이 생겨서
+    # 두세 가지 색뿐인 로고도 색이 많은 사진처럼 보인다.
+    thumb = _toRgb(photo).resize((CHECK_THUMB_PX, CHECK_THUMB_PX), Image.Resampling.NEAREST)
+    pixels = np.asarray(thumb).astype(np.int16)
+
+    # 흑백 사진은 R·G·B 값이 거의 같다.
+    colorSpread = float((pixels.max(axis=2) - pixels.min(axis=2)).mean())
+    if colorSpread < config["min_color_spread"]:
+        raise StageError("bad_image", f"흑백 사진: 채널 차이 {colorSpread:.1f}")
+
+    uniqueColors = len(np.unique(pixels.reshape(-1, 3), axis=0))
+    if uniqueColors < config["min_unique_colors"]:
+        raise StageError("bad_image", f"로고 같은 이미지: 색 {uniqueColors}가지")
 
 
 def preparePhoto(photo: Image.Image) -> Image.Image:

@@ -8,7 +8,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from image_pipeline import generate, generator
 from image_pipeline.context import StageError
@@ -405,3 +405,132 @@ def test_slow_download_stops_before_prepare(tmp_path, monkeypatch):
     assert prepared == []  # 시간이 넘은 뒤에는 보정하지 않았다
     record = json.loads((tmp_path / "debug" / meta.id / "result.json").read_text(encoding="utf-8"))
     assert record["photo_error"] == "timeout"
+
+
+# ── 쓸 수 없는 사진 거르기 (checkPhoto) ──
+
+GOOD_PHOTO_NAMES = [
+    "bar_chart.jpg",
+    "person_speech.jpg",
+    "smartphone.jpg",
+    "snowman.jpg",
+    "soccer_ball.jpg",
+    "tower.jpg",
+]
+
+
+def makeLogo() -> Image.Image:
+    """흰 바탕에 색 두 가지로 그린 로고 모양 이미지."""
+    logo = Image.new("RGB", (600, 400), "white")
+    draw = ImageDraw.Draw(logo)
+    draw.ellipse((150, 80, 450, 320), fill=(220, 30, 40))
+    draw.rectangle((250, 170, 350, 230), fill=(20, 20, 120))
+    return logo
+
+
+def loadMockInput(photoName: str) -> PipelineInput:
+    rows = json.loads((MOCK_DIR / "pipeline_inputs.json").read_text(encoding="utf-8"))
+    row = next(row for row in rows if (row["image_url"] or "").endswith(photoName))
+    return PipelineInput.model_validate(row)
+
+
+@pytest.mark.parametrize("photoName", GOOD_PHOTO_NAMES)
+def test_check_passes_mock_photos(photoName):
+    photo = fetch.fetchPhoto(f"shared/mock/photos/{photoName}", TIMEOUT_SEC)
+
+    fetch.checkPhoto(photo)  # 예외가 없어야 한다
+
+
+def test_broken_file_is_bad_image():
+    with pytest.raises(StageError) as errorInfo:
+        fetch.fetchPhoto("shared/mock/photos/broken.jpg", TIMEOUT_SEC)
+
+    assert errorInfo.value.reason == "bad_image"
+
+
+def test_check_rejects_tiny_photo():
+    photo = fetch.fetchPhoto("shared/mock/photos/tiny.jpg", TIMEOUT_SEC)
+
+    with pytest.raises(StageError) as errorInfo:
+        fetch.checkPhoto(photo)
+
+    assert errorInfo.value.reason == "bad_image"
+
+
+@pytest.mark.parametrize("size", [(640, 199), (199, 640)])
+def test_check_rejects_short_side_under_minimum(size):
+    with pytest.raises(StageError) as errorInfo:
+        fetch.checkPhoto(makeGradient(*size, 100, 200))
+
+    assert errorInfo.value.reason == "bad_image"
+
+
+def test_check_rejects_logo():
+    with pytest.raises(StageError) as errorInfo:
+        fetch.checkPhoto(makeLogo())
+
+    assert errorInfo.value.reason == "bad_image"
+
+
+@pytest.mark.parametrize("mode", ["L", "RGB"])
+def test_check_rejects_grayscale(mode):
+    photo = fetch.fetchPhoto(SNOWMAN_PATH, TIMEOUT_SEC).convert("L").convert(mode)
+
+    with pytest.raises(StageError) as errorInfo:
+        fetch.checkPhoto(photo)
+
+    assert errorInfo.value.reason == "bad_image"
+
+
+@pytest.mark.parametrize("photoName", ["broken.jpg", "tiny.jpg"])
+def test_generate_records_bad_image(photoName, tmp_path):
+    pipelineInput = loadMockInput(photoName)
+
+    meta = generate(pipelineInput, framesDir=tmp_path / "frames", debugDir=tmp_path / "debug")
+
+    recordDir = tmp_path / "debug" / meta.id
+    record = json.loads((recordDir / "result.json").read_text(encoding="utf-8"))
+    assert record["source"] == "default"
+    assert record["photo_error"] == "bad_image"
+    assert not (recordDir / "01_input.png").exists()  # 걸러진 사진은 저장하지 않는다
+
+
+def test_check_rejects_banner():
+    banner = fetch.fetchPhoto(SNOWMAN_PATH, TIMEOUT_SEC).resize((1000, 200))  # 5:1
+
+    with pytest.raises(StageError) as errorInfo:
+        fetch.checkPhoto(banner)
+
+    assert errorInfo.value.reason == "bad_image"
+
+
+def test_check_passes_wide_photo_at_limit():
+    wide = fetch.fetchPhoto(SNOWMAN_PATH, TIMEOUT_SEC).resize((800, 200))  # 4:1
+
+    fetch.checkPhoto(wide)  # 예외가 없어야 한다
+
+
+def test_check_rejects_fully_transparent_image():
+    with pytest.raises(StageError) as errorInfo:
+        fetch.checkPhoto(Image.new("RGBA", (400, 300), (0, 0, 0, 0)))
+
+    assert errorInfo.value.reason == "bad_image"
+
+
+def test_check_rejects_16bit_grayscale_without_crash():
+    photo = fetch.fetchPhoto(SNOWMAN_PATH, TIMEOUT_SEC).convert("L").convert("I;16")
+
+    with pytest.raises(StageError) as errorInfo:
+        fetch.checkPhoto(photo)
+
+    assert errorInfo.value.reason == "bad_image"
+
+
+def test_generate_rejects_logo_before_prepare(tmp_path, monkeypatch):
+    monkeypatch.setattr(fetch, "fetchPhoto", lambda imageUrl, timeoutSec: makeLogo())
+    pipelineInput = loadMockInput("snowman.jpg")
+
+    meta = generate(pipelineInput, framesDir=tmp_path / "frames", debugDir=tmp_path / "debug")
+
+    record = json.loads((tmp_path / "debug" / meta.id / "result.json").read_text(encoding="utf-8"))
+    assert record["photo_error"] == "bad_image"
