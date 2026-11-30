@@ -4,9 +4,14 @@ import ipaddress
 import socket
 
 import pytest
+from PIL import Image, ImageDraw
 
 from image_pipeline import generator
-from image_pipeline.processors import fetch
+from image_pipeline.processors import cutout, fetch
+
+# 가짜로 바꿔 끼우기 전의 진짜 배경 제거 함수들
+REAL_RUN_REMBG = cutout._runRembg
+REAL_GET_SESSION = cutout.getSession
 
 # 목업 데이터가 일부러 쓰는 문서용 도메인(RFC 2606). 막기는 하되 테스트 실패로 보지 않는다.
 DOC_DOMAINS = ("example.com", "example.net", "example.org")
@@ -75,3 +80,27 @@ def blockedLookups(blockInternet):
 def waitForWorker():
     """앞 테스트가 시간 초과로 남긴 작업이 끝난 뒤에 시작한다. 작업 스레드는 하나뿐이다."""
     generator._WORKER.submit(lambda: None).result(timeout=10)
+
+
+def fakeRembg(photo, session):
+    """테스트용 가짜 배경 제거: 가운데 타원만 대상인 마스크. 진짜 모델은 사진 한 장에 1~3초 걸린다."""
+    mask = Image.new("L", photo.size, 0)
+    width, height = photo.size
+    ImageDraw.Draw(mask).ellipse((width * 0.3, height * 0.2, width * 0.7, height * 0.8), fill=255)
+    return mask
+
+
+@pytest.fixture(autouse=True)
+def fastRembg(monkeypatch):
+    """기본으로는 가짜 배경 제거를 쓴다. 진짜 모델 시험은 realRembg를 요청한다."""
+    monkeypatch.setattr(cutout, "_runRembg", fakeRembg)
+    monkeypatch.setattr(cutout, "getSession", lambda: None)
+
+
+@pytest.fixture
+def realRembg(monkeypatch):
+    """진짜 rembg 모델로 시험한다. 이 PC에 모델 파일이 없으면 건너뛴다."""
+    if cutout.findModelFile() is None:
+        pytest.skip("rembg 모델 파일 없음 (python -m image_pipeline.download_models)")
+    monkeypatch.setattr(cutout, "_runRembg", REAL_RUN_REMBG)
+    monkeypatch.setattr(cutout, "getSession", REAL_GET_SESSION)
