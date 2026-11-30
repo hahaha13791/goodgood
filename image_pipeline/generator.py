@@ -167,6 +167,10 @@ def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
     context.saveDebug("cutout", cutImage)
     cleanImage = cutout.cleanCutout(cutImage)
     context.saveDebug("clean", cleanImage)
+    if pipelineInput.object_type == "person":
+        # 실제 인물의 얼굴을 그대로 그리지 않도록 바깥 모양만 남긴다
+        cleanImage = cutout.makeSilhouette(cleanImage)
+        context.saveDebug("silhouette", cleanImage)
     # TODO(#41): 선 그림부터 렌더링까지 단계를 여기에 연결한다.
     raise StageError("internal", "사진 파이프라인 단계가 아직 없음")
 

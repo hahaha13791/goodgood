@@ -8,9 +8,9 @@ import threading
 
 import cv2
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageColor
 
-from image_pipeline.config import loadPipelineConfig
+from image_pipeline.config import loadPipelineConfig, loadStyle
 from image_pipeline.context import StageError
 
 logger = logging.getLogger(__name__)
@@ -162,6 +162,19 @@ def _runRembg(photo: Image.Image, session) -> Image.Image:
     return remove(photo, session=session, only_mask=True)
 
 
-def makeSilhouette(cutImage: Image.Image) -> Image.Image:
-    """인물(object_type=person)은 마스크 안을 단색으로 채워 얼굴 세부를 지운다."""
-    raise NotImplementedError  # TODO(#39): 인물 실루엣
+def makeSilhouette(cleanImage: Image.Image) -> Image.Image:
+    """인물(object_type=person)은 대상 안을 한 가지 색으로 채워 얼굴 세부를 지운다.
+
+    cleanCutout 결과(대상은 불투명, 나머지는 투명)를 받는다.
+    색은 style.json의 silhouette_color. 색 설정이 잘못되면 StageError(internal).
+    결과의 투명한 곳은 cleanCutout처럼 (0, 0, 0, 0)이다.
+    """
+    colorText = loadStyle().get("silhouette_color", "")
+    try:
+        color = ImageColor.getrgb(colorText)[:3]
+    except (ValueError, TypeError) as error:
+        raise StageError("internal", f"실루엣 색 설정이 잘못됨: {colorText!r}") from error
+    mask = (np.asarray(cleanImage.convert("RGBA").getchannel("A")) >= 128).astype(np.uint8)
+    pixels = np.zeros((*mask.shape, 4), np.uint8)
+    pixels[mask == 1] = (*color, 255)
+    return Image.fromarray(pixels, "RGBA")
