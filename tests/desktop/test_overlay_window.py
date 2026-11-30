@@ -1,9 +1,11 @@
 """투명 오버레이 창의 기본 설정과 렌더링을 확인한다."""
 
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication, QWidget
 
 from desktop.overlay_window import OverlayWindow
@@ -62,3 +64,109 @@ def testIsIndependentTopLevelWindow(overlayWindow: OverlayWindow) -> None:
     """오버레이가 부모 위젯 없이 독립적인 최상위 창으로 생성되는지 확인한다."""
     assert overlayWindow.parentWidget() is None
     assert overlayWindow.isWindow()
+
+
+@pytest.fixture
+def pngPath(tmp_path: Path) -> Path:
+    """투명, 반투명, 불투명 픽셀이 포함된 직사각형 PNG를 생성한다."""
+    image = QImage(13, 7, QImage.Format.Format_ARGB32)
+    image.fill(Qt.GlobalColor.transparent)
+    image.setPixelColor(5, 3, QColor(220, 40, 10))
+    image.setPixelColor(12, 6, QColor(0, 0, 255, 128))
+    imagePath = tmp_path / "뉴스 이미지@2x.png"
+    assert image.save(str(imagePath), "PNG")
+    return imagePath
+
+
+def testRendersPngAtOriginalSizeWithAlpha(overlayWindow: OverlayWindow, pngPath: Path) -> None:
+    """파일명과 관계없이 원본 크기, 색상과 투명도를 유지하는지 확인한다."""
+    overlayWindow.setImage(pngPath)
+
+    assert (overlayWindow.width(), overlayWindow.height()) == (13, 7)
+    rendered = QImage(overlayWindow.size(), QImage.Format.Format_ARGB32)
+    rendered.fill(Qt.GlobalColor.transparent)
+    overlayWindow.render(rendered)
+    assert rendered.pixelColor(0, 0).alpha() == 0
+    assert rendered.pixelColor(5, 3) == QColor(220, 40, 10)
+    assert rendered.pixelColor(12, 6) == QColor(0, 0, 255, 128)
+
+
+def testRefreshesVisibleOverlayWhenSameFileIsReplaced(
+    overlayWindow: OverlayWindow, qtApp: QApplication, pngPath: Path
+) -> None:
+    """같은 파일을 여러 번 갱신해도 표시 중인 창에 이전 픽셀이 남지 않는지 확인한다."""
+    overlayWindow.setImage(pngPath)
+    overlayWindow.show()
+    qtApp.processEvents()
+    screen = overlayWindow.screen()
+    windowId = int(overlayWindow.winId())
+    replacement = QImage(overlayWindow.size(), QImage.Format.Format_ARGB32)
+
+    for color in (QColor(255, 0, 0), QColor(0, 0, 255, 128), QColor(0, 0, 0, 0)):
+        replacement.fill(color)
+        assert replacement.save(str(pngPath), "PNG")
+        overlayWindow.setImage(pngPath)
+        qtApp.processEvents()
+
+        # 창을 다시 그리지 않고 화면에 갱신된 픽셀을 읽는다.
+        rendered = screen.grabWindow(windowId).toImage()
+        assert not rendered.isNull()
+        assert rendered.pixelColor(rendered.rect().center()) == color
+
+
+@pytest.mark.parametrize("imageFormat", ("PNG", "BMP"))
+def testResizesOverlayToReplacementImage(
+    overlayWindow: OverlayWindow, pngPath: Path, tmp_path: Path, imageFormat: str
+) -> None:
+    """다른 비율의 지원 이미지로 교체하면 창 크기와 내용이 바뀌는지 확인한다."""
+    overlayWindow.setImage(pngPath)
+    replacement = QImage(8, 19, QImage.Format.Format_RGB32)
+    color = QColor(10, 80, 140)
+    replacement.fill(color)
+    imagePath = tmp_path / f"replacement.{imageFormat.lower()}"
+    assert replacement.save(str(imagePath), imageFormat)
+
+    overlayWindow.setImage(str(imagePath))
+
+    assert overlayWindow.size() == replacement.size()
+    rendered = overlayWindow.grab().toImage()
+    assert not rendered.isNull()
+    assert rendered.pixelColor(rendered.rect().center()) == color
+
+
+def testMissingFileKeepsCurrentImage(
+    overlayWindow: OverlayWindow, pngPath: Path, tmp_path: Path
+) -> None:
+    """파일이 없을 때 경로 오류를 알리고 현재 이미지를 유지하는지 확인한다."""
+    overlayWindow.setImage(pngPath)
+    previousImage = overlayWindow.grab().toImage()
+    missingPath = tmp_path / "missing.png"
+
+    with pytest.raises(FileNotFoundError) as error:
+        overlayWindow.setImage(missingPath)
+
+    assert error.value.filename == str(missingPath)
+    assert overlayWindow.grab().toImage() == previousImage
+
+
+@pytest.mark.parametrize(
+    "imageData",
+    (
+        pytest.param(b"\x89PNG\r\n\x1a\n", id="corrupt-png"),
+        pytest.param(b"unsupported image data", id="unsupported-format"),
+    ),
+)
+def testUndecodableFileKeepsCurrentImage(
+    overlayWindow: OverlayWindow, pngPath: Path, tmp_path: Path, imageData: bytes
+) -> None:
+    """손상되거나 해석할 수 없는 파일을 거부하고 현재 이미지를 유지하는지 확인한다."""
+    overlayWindow.setImage(pngPath)
+    previousImage = overlayWindow.grab().toImage()
+    invalidPath = tmp_path / "invalid.png"
+    invalidPath.write_bytes(imageData)
+
+    with pytest.raises(ValueError) as error:
+        overlayWindow.setImage(invalidPath)
+
+    assert str(invalidPath) in str(error.value)
+    assert overlayWindow.grab().toImage() == previousImage
