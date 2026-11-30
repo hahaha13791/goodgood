@@ -10,7 +10,6 @@
 import argparse
 import json
 import logging
-import shutil
 import time
 from pathlib import Path
 
@@ -109,11 +108,7 @@ def _loadDefaultFrames(pipelineInput: PipelineInput) -> list[Image.Image]:
 
 def _save(pipelineInput: PipelineInput, framesDir: Path, frames: list[Image.Image]) -> FrameMeta:
     """프레임 6장과 meta.json을 쓰고 FrameMeta를 돌려준다."""
-    folderName = pipelineInput.id
-    frameDir = framesDir / folderName
-    if frameDir.exists():
-        shutil.rmtree(frameDir)
-    frameDir.mkdir(parents=True)
+    folderName, frameDir = _newFrameDir(framesDir, pipelineInput.id)
     meta = FrameMeta(
         id=pipelineInput.id,
         category=pipelineInput.category,  # 받은 값 그대로
@@ -123,6 +118,23 @@ def _save(pipelineInput: PipelineInput, framesDir: Path, frames: list[Image.Imag
         frame.convert("RGBA").resize((FRAME_SIZE_PX, FRAME_SIZE_PX)).save(frameDir / fileName)
     (frameDir / "meta.json").write_text(meta.model_dump_json(indent=2) + "\n", encoding="utf-8")
     return meta
+
+
+def _newFrameDir(framesDir: Path, articleId: str) -> tuple[str, Path]:
+    """아직 없는 새 폴더를 만든다: {id}, 그다음 {id}_2, {id}_3 …
+
+    한 번 만든 폴더는 다른 기사가 가리키고 있을 수 있어서 고치거나 지우지 않는다.
+    """
+    framesDir.mkdir(parents=True, exist_ok=True)
+    for number in range(1, 1000):
+        folderName = articleId if number == 1 else f"{articleId}_{number}"
+        frameDir = framesDir / folderName
+        try:
+            frameDir.mkdir()
+        except FileExistsError:
+            continue
+        return folderName, frameDir
+    raise RuntimeError(f"새 프레임 폴더를 만들 수 없음: {articleId}")
 
 
 def main() -> None:

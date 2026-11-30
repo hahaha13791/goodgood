@@ -37,3 +37,17 @@ def test_missing_photo_is_recorded_inside_c(tmp_path):
     record = json.loads((tmp_path / "debug" / meta.id / "result.json").read_text(encoding="utf-8"))
     assert record["source"] == "default"
     assert record["photo_error"] == "no_image"
+
+
+def test_regenerate_makes_new_folder_and_keeps_old(tmp_path):
+    pipelineInput = loadPipelineInputs()[0]
+    framesDir = tmp_path / "frames"
+    first = generate(pipelineInput, framesDir=framesDir, debugDir=tmp_path / "debug")
+    firstFrame = framesDir / pipelineInput.id / "frame_00.png"
+    before = (firstFrame.stat().st_mtime_ns, firstFrame.read_bytes())
+
+    second = generate(pipelineInput, framesDir=framesDir, debugDir=tmp_path / "debug")
+
+    assert first.frame_dir == f"generated/frames/{pipelineInput.id}"
+    assert second.frame_dir == f"generated/frames/{pipelineInput.id}_2"
+    assert (firstFrame.stat().st_mtime_ns, firstFrame.read_bytes()) == before
