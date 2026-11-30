@@ -1,4 +1,4 @@
-"""단계들이 같이 쓰는 것: 남은 시간, 중간 이미지 저장.
+"""단계들이 같이 쓰는 것: 단계 실패(StageError), 남은 시간, 중간 이미지 저장.
 
 중간 이미지는 generated/debug/{프레임 폴더 이름}/01_input.png, 02_cutout.png … 처럼 남겨서
 어느 단계에서 망가졌는지 눈으로 바로 찾는다.
@@ -10,7 +10,16 @@ from pathlib import Path
 
 from PIL import Image
 
+from image_pipeline.record import FailReason
 from shared.schemas import PipelineInput
+
+
+class StageError(Exception):
+    """단계가 실패했을 때. reason은 내부 기록에 남길 실패 이유."""
+
+    def __init__(self, reason: FailReason, detail: str = "") -> None:
+        super().__init__(detail or reason)
+        self.reason = reason
 
 
 @dataclass
@@ -38,8 +47,21 @@ class StageContext:
     debugDir: Path
     stepCount: int = 0
 
+    def checkTime(self) -> None:
+        """시간 예산을 넘겼으면 StageError(timeout)로 멈춘다. 단계 사이마다 부른다.
+
+        주의: 파이썬 스레드는 밖에서 강제로 끝낼 수 없다. 그래서 시간이 넘은 작업은
+        다음 확인 지점에서 스스로 멈추게 한다.
+        """
+        if self.deadline.expired():
+            raise StageError("timeout", "시간 예산을 넘김")
+
     def saveDebug(self, stepName: str, image: Image.Image) -> Path:
-        """중간 이미지를 순번을 붙여 저장한다. 예: 01_input.png"""
+        """중간 이미지를 순번을 붙여 저장한다. 예: 01_input.png
+
+        단계가 끝날 때마다 부르므로 여기서 시간도 확인한다. 시간이 넘은 뒤에는 저장하지 않는다.
+        """
+        self.checkTime()
         self.stepCount += 1
         self.debugDir.mkdir(parents=True, exist_ok=True)
         imagePath = self.debugDir / f"{self.stepCount:02d}_{stepName}.png"

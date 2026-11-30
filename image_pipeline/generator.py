@@ -18,7 +18,7 @@ from pathlib import Path
 from PIL import Image
 
 from image_pipeline.config import ASSETS_DIR
-from image_pipeline.context import Deadline, StageContext
+from image_pipeline.context import Deadline, StageContext, StageError
 from image_pipeline.processors import ai_image, placeholder
 from image_pipeline.record import DEBUG_DIR, FailReason, Record, Source, writeRecord
 from shared.config import FRAMES_DIR
@@ -37,18 +37,26 @@ logger = logging.getLogger(__name__)
 SAVE_RESERVE_SEC = 5
 
 
-class StageError(Exception):
-    """단계가 실패했을 때. reason은 내부 기록에 남길 실패 이유."""
-
-    def __init__(self, reason: FailReason, detail: str = "") -> None:
-        super().__init__(detail or reason)
-        self.reason = reason
+# 주의: 작업 스레드는 하나만 둔다. 시간 초과로 버린 작업이 아직 돌고 있으면 다음 기사는
+# 그 뒤에 줄을 서므로, 무거운 단계 두 개가 동시에 돌지 않는다.
+_WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="image-pipeline")
 
 
 def generate(
     pipelineInput: PipelineInput, framesDir: Path = FRAMES_DIR, debugDir: Path = DEBUG_DIR
 ) -> FrameMeta:
     """기사 한 건의 플립북 프레임을 만들고 결과를 돌려준다. 예외를 내지 않는다."""
+    try:
+        return _generate(pipelineInput, framesDir, debugDir)
+    except Exception:
+        # 주의: 폴더를 만들 수 없거나 기본 그림마저 저장하지 못한 경우다. 그래도 B가 멈추지
+        # 않게 결과 모양은 돌려준다. 이 폴더에는 프레임이 없을 수 있다.
+        logger.exception("%s 프레임을 저장하지 못함", pipelineInput.id)
+        return _makeMeta(pipelineInput, pipelineInput.id)
+
+
+def _generate(pipelineInput: PipelineInput, framesDir: Path, debugDir: Path) -> FrameMeta:
+    """generate()의 본체. 프레임 저장과 내부 기록 저장의 실패를 따로 다룬다."""
     startTime = time.monotonic()
     record = Record(id=pipelineInput.id, source="default")
     folderName, frameDir = _newFrameDir(framesDir, pipelineInput.id)
@@ -62,9 +70,21 @@ def generate(
     if frames is None:
         frames = _loadDefaultFrames(pipelineInput)
 
-    meta = _save(pipelineInput, folderName, frameDir, frames)
+    meta = _makeMeta(pipelineInput, folderName)
+    try:
+        _saveFrames(frameDir, meta.frameNames(), frames)
+    except Exception:
+        logger.exception("%s 프레임 저장 실패, 기본 그림으로 다시 저장", pipelineInput.id)
+        _markSaveFailed(record)
+        _saveFrames(frameDir, meta.frameNames(), _loadDefaultFrames(pipelineInput))
+    (frameDir / "meta.json").write_text(meta.model_dump_json(indent=2) + "\n", encoding="utf-8")
+
     record.elapsed_sec = round(time.monotonic() - startTime, 2)
-    writeRecord(record, folderName, debugDir)
+    try:
+        writeRecord(record, folderName, debugDir)
+    except Exception:
+        # 주의: 내부 기록은 C만 보는 확인용이다. 못 써도 만든 프레임은 그대로 돌려준다.
+        logger.exception("%s 내부 기록 저장 실패", pipelineInput.id)
     return meta
 
 
@@ -81,19 +101,18 @@ def _runWithDeadline(context: StageContext, record: Record) -> list[Image.Image]
             frames = _tryPath("ai", _makeFromAi, context, attemptRecord)
         return frames
 
-    executor = ThreadPoolExecutor(max_workers=1)
-    future = executor.submit(attempt)
+    future = _WORKER.submit(attempt)
     try:
         frames = future.result(timeout=max(context.deadline.remaining(), 0))
     except FutureTimeout:
+        # 아직 시작하지 못한 작업이면 취소되고, 돌고 있으면 다음 확인 지점(checkTime)에서 멈춘다.
+        future.cancel()
         logger.warning("%s 시간 초과, 기본 그림으로", context.pipelineInput.id)
         record.photo_error = attemptRecord.photo_error or "timeout"
         record.ai_error = attemptRecord.ai_error or (
             "timeout" if attemptRecord.photo_error else None
         )
         return None
-    finally:
-        executor.shutdown(wait=False, cancel_futures=True)
     record.source = attemptRecord.source
     record.photo_error = attemptRecord.photo_error
     record.ai_error = attemptRecord.ai_error
@@ -104,6 +123,7 @@ def _tryPath(source: Source, makeFrames, context: StageContext, record: Record):
     """사진·AI 경로 하나를 시도한다. 실패하면 이유를 기록하고 None."""
     pipelineInput = context.pipelineInput
     try:
+        context.checkTime()
         frames = makeFrames(context)
     except StageError as error:
         reason: FailReason = error.reason
@@ -157,19 +177,28 @@ def _loadDefaultFrames(pipelineInput: PipelineInput) -> list[Image.Image]:
         return placeholder.drawFrames(pipelineInput.category, FRAME_COUNT)
 
 
-def _save(
-    pipelineInput: PipelineInput, folderName: str, frameDir: Path, frames: list[Image.Image]
-) -> FrameMeta:
-    """새 폴더에 프레임 6장과 meta.json을 쓰고 FrameMeta를 돌려준다."""
-    meta = FrameMeta(
+def _saveFrames(frameDir: Path, fileNames: list[str], frames: list[Image.Image]) -> None:
+    """프레임을 frame_00.png … 로 쓴다. 장수가 맞지 않으면 ValueError."""
+    for fileName, frame in zip(fileNames, frames, strict=True):
+        frame.convert("RGBA").resize((FRAME_SIZE_PX, FRAME_SIZE_PX)).save(frameDir / fileName)
+
+
+def _makeMeta(pipelineInput: PipelineInput, folderName: str) -> FrameMeta:
+    """돌려줄 결과. category는 받은 값 그대로 둔다."""
+    return FrameMeta(
         id=pipelineInput.id,
-        category=pipelineInput.category,  # 받은 값 그대로
+        category=pipelineInput.category,
         frame_dir=FRAMES_PREFIX + folderName,
     )
-    for fileName, frame in zip(meta.frameNames(), frames, strict=True):
-        frame.convert("RGBA").resize((FRAME_SIZE_PX, FRAME_SIZE_PX)).save(frameDir / fileName)
-    (frameDir / "meta.json").write_text(meta.model_dump_json(indent=2) + "\n", encoding="utf-8")
-    return meta
+
+
+def _markSaveFailed(record: Record) -> None:
+    """사진·AI로 만든 프레임을 저장하지 못했을 때 기록을 기본 그림으로 고친다."""
+    if record.source == "photo":
+        record.photo_error = "internal"
+    elif record.source == "ai":
+        record.ai_error = "internal"
+    record.source = "default"
 
 
 def _newFrameDir(framesDir: Path, articleId: str) -> tuple[str, Path]:
