@@ -1,0 +1,273 @@
+"""generate(입력) → FrameMeta. 파이프라인 단계를 차례로 실행한다.
+
+대체 순서: 기사 사진 → (사진 실패 시) 이미지 생성 AI 사진 → 카테고리 기본 그림.
+어떤 입력이 와도 예외를 밖으로 내지 않고, frame_dir에 frame_00.png~frame_05.png를 둔다.
+어느 경로로 나왔는지·실패 이유는 FrameMeta가 아니라 C 내부 기록(record.py)에만 남긴다.
+
+실행: python -m image_pipeline.generator --input shared/mock/pipeline_inputs.json
+"""
+
+import argparse
+import json
+import logging
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
+from pathlib import Path
+
+from PIL import Image
+
+from image_pipeline.config import ASSETS_DIR
+from image_pipeline.context import Deadline, StageContext, StageError
+from image_pipeline.processors import ai_image, placeholder
+from image_pipeline.record import DEBUG_DIR, FailReason, Record, Source, writeRecord
+from shared.config import FRAMES_DIR
+from shared.schemas import (
+    FRAME_COUNT,
+    FRAME_SIZE_PX,
+    GENERATE_TIMEOUT_SEC,
+    FrameMeta,
+    PipelineInput,
+)
+from shared.schemas.frames import FRAMES_PREFIX
+
+logger = logging.getLogger(__name__)
+
+# 기본 그림을 읽고 저장하는 데 남겨 두는 시간. 사진·AI 경로는 나머지 시간 안에 끝나야 한다.
+SAVE_RESERVE_SEC = 5
+
+
+# 주의: 작업 스레드는 하나만 둔다. 시간 초과로 버린 작업이 아직 돌고 있으면 다음 기사는
+# 그 뒤에 줄을 서므로, 무거운 단계 두 개가 동시에 돌지 않는다.
+_WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="image-pipeline")
+
+# 기사 폴더에 저장하지 못했을 때 대신 돌려주는 공용 폴더: generated/frames/library/default_{category}
+LIBRARY_FOLDER = "library"
+
+
+def generate(
+    pipelineInput: PipelineInput, framesDir: Path = FRAMES_DIR, debugDir: Path = DEBUG_DIR
+) -> FrameMeta:
+    """기사 한 건의 플립북 프레임을 만들고 결과를 돌려준다. 예외를 내지 않는다."""
+    try:
+        return _generate(pipelineInput, framesDir, debugDir)
+    except Exception:
+        logger.exception("%s 기사 폴더에 프레임을 저장하지 못함", pipelineInput.id)
+    # 기사 폴더를 못 쓰면 미리 준비해 둔 공용 기본 그림 폴더를 돌려준다. 프레임 6장이 들어 있다.
+    folderName = _defaultFolderName(pipelineInput)
+    if not _prepareDefaultFolder(framesDir, pipelineInput):
+        # 주의: 공용 폴더도 없고 새로 쓸 수도 없는 경우다(디스크 전체를 못 씀). C가 더 할 수 있는
+        # 일이 없어서 예외 없이 경로만 돌려준다. 이때는 이 경로에 프레임이 없다.
+        logger.error("%s 공용 기본 그림 폴더도 준비하지 못함: %s", pipelineInput.id, folderName)
+    return _makeMeta(pipelineInput, folderName)
+
+
+def _generate(pipelineInput: PipelineInput, framesDir: Path, debugDir: Path) -> FrameMeta:
+    """generate()의 본체. 프레임 저장과 내부 기록 저장의 실패를 따로 다룬다."""
+    startTime = time.monotonic()
+    record = Record(id=pipelineInput.id, source="default")
+    # 저장이 될 때 공용 기본 그림 폴더를 미리 만들어 둔다. 나중에 저장이 막혀도 돌려줄 곳이 생긴다.
+    _prepareDefaultFolder(framesDir, pipelineInput)
+    folderName, frameDir = _newFrameDir(framesDir, pipelineInput.id)
+    context = StageContext(
+        pipelineInput=pipelineInput,
+        deadline=Deadline(GENERATE_TIMEOUT_SEC - SAVE_RESERVE_SEC),
+        debugDir=debugDir / folderName,
+    )
+
+    frames = _runWithDeadline(context, record)
+    if frames is None:
+        frames = _loadDefaultFrames(pipelineInput)
+
+    meta = _makeMeta(pipelineInput, folderName)
+    try:
+        _saveFrames(frameDir, meta.frameNames(), frames)
+    except Exception:
+        logger.exception("%s 프레임 저장 실패, 기본 그림으로 다시 저장", pipelineInput.id)
+        _markSaveFailed(record)
+        _saveFrames(frameDir, meta.frameNames(), _loadDefaultFrames(pipelineInput))
+    (frameDir / "meta.json").write_text(meta.model_dump_json(indent=2) + "\n", encoding="utf-8")
+
+    record.elapsed_sec = round(time.monotonic() - startTime, 2)
+    try:
+        writeRecord(record, folderName, debugDir)
+    except Exception:
+        # 주의: 내부 기록은 C만 보는 확인용이다. 못 써도 만든 프레임은 그대로 돌려준다.
+        logger.exception("%s 내부 기록 저장 실패", pipelineInput.id)
+    return meta
+
+
+def _runWithDeadline(context: StageContext, record: Record) -> list[Image.Image] | None:
+    """사진 → AI 경로를 시간 예산 안에서 돌린다. 시간이 넘으면 기다리지 않고 None."""
+
+    # 주의: 작업 스레드는 자기 기록(attemptRecord)에만 쓴다. 시간이 넘은 뒤에 스레드가 끝나도
+    # 이미 저장한 기록·프레임을 건드리지 않게 하려는 것.
+    attemptRecord = Record(id=record.id, source="default")
+
+    def attempt() -> list[Image.Image] | None:
+        frames = _tryPath("photo", _makeFromPhoto, context, attemptRecord)
+        if frames is None and not context.deadline.expired():
+            frames = _tryPath("ai", _makeFromAi, context, attemptRecord)
+        return frames
+
+    future = _WORKER.submit(attempt)
+    try:
+        frames = future.result(timeout=max(context.deadline.remaining(), 0))
+    except FutureTimeout:
+        # 아직 시작하지 못한 작업이면 취소되고, 돌고 있으면 다음 확인 지점(checkTime)에서 멈춘다.
+        future.cancel()
+        logger.warning("%s 시간 초과, 기본 그림으로", context.pipelineInput.id)
+        record.photo_error = attemptRecord.photo_error or "timeout"
+        record.ai_error = attemptRecord.ai_error or (
+            "timeout" if attemptRecord.photo_error else None
+        )
+        return None
+    record.source = attemptRecord.source
+    record.photo_error = attemptRecord.photo_error
+    record.ai_error = attemptRecord.ai_error
+    return frames
+
+
+def _tryPath(source: Source, makeFrames, context: StageContext, record: Record):
+    """사진·AI 경로 하나를 시도한다. 실패하면 이유를 기록하고 None."""
+    pipelineInput = context.pipelineInput
+    try:
+        context.checkTime()
+        frames = makeFrames(context)
+    except StageError as error:
+        reason: FailReason = error.reason
+        logger.info("%s %s 실패: %s", pipelineInput.id, source, error)
+    except Exception:
+        reason = "internal"
+        logger.exception("%s %s 단계 예외", pipelineInput.id, source)
+    else:
+        record.source = source
+        return frames
+    if source == "photo":
+        record.photo_error = reason
+    else:
+        record.ai_error = reason
+    return None
+
+
+def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
+    """사진 → 배경 제거 → 선 → SVG → 스타일 → 프레임 → PNG. 아직 단계가 없다."""
+    pipelineInput = context.pipelineInput
+    if not pipelineInput.image_url:
+        raise StageError("no_image", "image_url 없음")
+    # 주의: 배경 제거부터 렌더링까지의 단계는 아직 없다. P6에서 여기에 연결한다.
+    raise StageError("internal", "사진 파이프라인 단계가 아직 없음")
+
+
+def _makeFromAi(context: StageContext) -> list[Image.Image]:
+    """AI가 만든 사진을 기사 사진과 같은 파이프라인에 넣는다. 아직 단계가 없다."""
+    pipelineInput = context.pipelineInput
+    objectName = pipelineInput.object_en or next(iter(pipelineInput.object_candidates), "")
+    if not objectName:
+        raise StageError("no_image", "그릴 사물 이름 없음")
+    image = ai_image.generateImage(objectName)
+    if image is None:
+        raise StageError("no_image", "이미지 생성 AI 사용 안 함")
+    # 주의: AI 사진을 넣을 단계는 아직 없다. P9에서 여기에 연결한다.
+    raise StageError("internal", "AI 사진을 넣을 파이프라인 단계가 아직 없음")
+
+
+def _loadDefaultFrames(pipelineInput: PipelineInput) -> list[Image.Image]:
+    """assets/defaults/{category}/frame_NN.png. 비었거나 깨지면 임시 그림."""
+    categoryDir = ASSETS_DIR / "defaults" / pipelineInput.category
+    try:
+        framePaths = sorted(categoryDir.glob("frame_*.png"))
+        if len(framePaths) != FRAME_COUNT:
+            raise FileNotFoundError(f"기본 그림 {len(framePaths)}장: {categoryDir}")
+        return [Image.open(path).convert("RGBA") for path in framePaths]
+    except Exception:
+        # 주의: 기본 그림 폴더가 비었거나 깨져도 앱이 재생할 수 있게 임시 그림을 그린다.
+        logger.exception("%s 기본 그림 읽기 실패, 임시 그림 사용", pipelineInput.id)
+        return placeholder.drawFrames(pipelineInput.category, FRAME_COUNT)
+
+
+def _saveFrames(frameDir: Path, fileNames: list[str], frames: list[Image.Image]) -> None:
+    """프레임을 frame_00.png … 로 쓴다. 장수가 맞지 않으면 ValueError."""
+    for fileName, frame in zip(fileNames, frames, strict=True):
+        frame.convert("RGBA").resize((FRAME_SIZE_PX, FRAME_SIZE_PX)).save(frameDir / fileName)
+
+
+def _makeMeta(pipelineInput: PipelineInput, folderName: str) -> FrameMeta:
+    """돌려줄 결과. category는 받은 값 그대로 둔다."""
+    return FrameMeta(
+        id=pipelineInput.id,
+        category=pipelineInput.category,
+        frame_dir=FRAMES_PREFIX + folderName,
+    )
+
+
+def _defaultFolderName(pipelineInput: PipelineInput) -> str:
+    """공용 기본 그림 폴더 이름. 예: library/default_life"""
+    return f"{LIBRARY_FOLDER}/default_{pipelineInput.category}"
+
+
+def _prepareDefaultFolder(framesDir: Path, pipelineInput: PipelineInput) -> bool:
+    """공용 기본 그림 폴더에 프레임 6장이 있게 한다. 준비됐으면 True. 예외를 내지 않는다."""
+    fileNames = _makeMeta(pipelineInput, pipelineInput.id).frameNames()
+    folderDir = framesDir / _defaultFolderName(pipelineInput)
+    try:
+        if all((folderDir / fileName).is_file() for fileName in fileNames):
+            return True
+        # 주의: 옆의 임시 폴더에 다 쓴 뒤 옮긴다. 쓰다 만 폴더를 B나 앱이 읽지 않게 하려는 것.
+        tempDir = folderDir.with_name(f"{folderDir.name}.tmp{os.getpid()}")
+        tempDir.mkdir(parents=True, exist_ok=True)
+        _saveFrames(tempDir, fileNames, _loadDefaultFrames(pipelineInput))
+        if folderDir.exists():
+            for fileName in fileNames:
+                os.replace(tempDir / fileName, folderDir / fileName)
+            tempDir.rmdir()
+        else:
+            tempDir.rename(folderDir)
+        return True
+    except Exception:
+        logger.exception("%s 공용 기본 그림 폴더 준비 실패: %s", pipelineInput.id, folderDir)
+        return False
+
+
+def _markSaveFailed(record: Record) -> None:
+    """사진·AI로 만든 프레임을 저장하지 못했을 때 기록을 기본 그림으로 고친다."""
+    if record.source == "photo":
+        record.photo_error = "internal"
+    elif record.source == "ai":
+        record.ai_error = "internal"
+    record.source = "default"
+
+
+def _newFrameDir(framesDir: Path, articleId: str) -> tuple[str, Path]:
+    """아직 없는 새 폴더를 만든다: {id}, 그다음 {id}_2, {id}_3 …
+
+    한 번 만든 폴더는 다른 기사가 가리키고 있을 수 있어서 고치거나 지우지 않는다.
+    """
+    framesDir.mkdir(parents=True, exist_ok=True)
+    for number in range(1, 1000):
+        folderName = articleId if number == 1 else f"{articleId}_{number}"
+        frameDir = framesDir / folderName
+        try:
+            frameDir.mkdir()
+        except FileExistsError:
+            continue
+        return folderName, frameDir
+    raise RuntimeError(f"새 프레임 폴더를 만들 수 없음: {articleId}")
+
+
+def main() -> None:
+    """입력 JSON의 기사마다 generate()를 돌리고 결과를 한 줄씩 보여준다."""
+    parser = argparse.ArgumentParser(description="기사 입력으로 플립북 프레임 만들기")
+    parser.add_argument("--input", required=True, help="PipelineInput JSON 파일 (한 건 또는 목록)")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+
+    rows = json.loads(Path(args.input).read_text(encoding="utf-8"))
+    for row in rows if isinstance(rows, list) else [rows]:
+        meta = generate(PipelineInput.model_validate(row))
+        print(f"{meta.id}  {meta.category:<13} → {meta.frame_dir}")
+
+
+if __name__ == "__main__":
+    main()
