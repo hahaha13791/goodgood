@@ -16,7 +16,7 @@ from shared.schemas import FrameMeta, NextItem
 
 # 카테고리 다양성: 안 보여줌 여부·중요도가 같은 묶음 안에서만 직전 카테고리를 뒤로 미룬다.
 # 직전 = /next가 낸 것이 아니라 앱이 실제로 띄운(shown) 것. /next는 띄우기 전에 다시 불릴 수 있어서다.
-# 보여준 기록이 없으면 IS (NULL)이라 모든 행이 같은 값이 되어 순서에 영향이 없다.
+# opened만 있는 기록은 띄운 게 아니라 뺀다. 보여준 기록이 없으면 IS (NULL)이라 모든 행이 같은 값이 되어 순서에 영향이 없다.
 # 시각은 문자열로 비교한다. DB가 시각 모양을 하나로 강제하므로(db.TIME_GLOB) 순서가 맞다.
 NEXT_SQL = """
 SELECT a.*
@@ -30,6 +30,7 @@ ORDER BY COALESCE(v.shown_count, 0) > 0,
          a.importance DESC,
          a.category IS (
              SELECT pa.category FROM article_views pv JOIN articles pa ON pa.id = pv.id
+             WHERE pv.last_shown_at IS NOT NULL
              ORDER BY pv.last_shown_at DESC LIMIT 1
          ),
          a.trend_rank IS NULL, a.trend_rank,

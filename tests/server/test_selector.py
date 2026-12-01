@@ -121,3 +121,12 @@ def test_category_does_not_beat_importance_or_same_category_order(connection):
     addArticle(connection, "0000000000000004", category="life")
     addView(connection, "0000000000000004", shownCount=1, lastShownAt=ago(minutes=5))
     assert pickNext(connection, NOW).id == "0000000000000002"
+
+
+def test_opened_only_record_does_not_set_last_category(connection):
+    addArticle(connection, "0000000000000001", category="life", trend_rank=1)
+    addArticle(connection, "0000000000000002", category="tech", trend_rank=2)
+    # 띄운 기록 없이 opened만 있는 life 기사는 직전 카테고리로 치지 않는다
+    addArticle(connection, "0000000000000003", category="life")
+    addView(connection, "0000000000000003", openedAt=ago(minutes=5))
+    assert pickNext(connection, NOW).id == "0000000000000001"
