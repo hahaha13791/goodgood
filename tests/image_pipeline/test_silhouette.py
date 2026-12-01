@@ -1,5 +1,7 @@
 """③ 인물 실루엣(cutout.makeSilhouette). 진짜 모델 테스트는 이 PC에 모델 파일이 있을 때만 돈다."""
 
+import time
+
 import cv2
 import numpy as np
 import pytest
@@ -198,6 +200,47 @@ def test_thin_arms_survive_at_any_photo_size(sizePx):
     silhouette = opaqueMask(cutout.makeSilhouette(maskImage(mask)))
 
     assert silhouette[: int(sizePx * 0.3), :][armArea[: int(sizePx * 0.3), :]].mean() > 0.9
+
+
+def test_small_head_on_thin_neck_is_kept():
+    """PR #76 리뷰: 머리가 전체의 2%보다 작아도, 가는 목이 끊겨 떨어졌다고 버리면 안 된다."""
+    mask = np.zeros((300, 300), np.uint8)
+    mask[140:280, 70:230] = 1  # 몸
+    mask[100:120, 140:160] = 1  # 작은 머리: 전체의 약 1.7%
+    mask[120:140, 149:152] = 1  # 3px 목
+
+    silhouette = opaqueMask(cutout.makeSilhouette(maskImage(mask)))
+
+    assert silhouette[100:120, 140:160].mean() > 0.9  # 머리가 남음
+    assert silhouette[120:140, 149:152].mean() > 0.9  # 목도 남아서 몸과 이어짐
+    count, _ = cv2.connectedComponents(silhouette.astype(np.uint8), connectivity=8)
+    assert count - 1 == 1
+
+
+def test_thin_arm_is_kept():
+    """끝이 막힌 가는 팔은 잔털처럼 한 곳에만 붙어 있지만, 길어서 지킨다."""
+    mask = np.zeros((300, 300), np.uint8)
+    mask[100:280, 90:210] = 1  # 몸
+    mask[150:153, 10:90] = 1  # 3px 두께, 80px 길이 팔
+
+    silhouette = opaqueMask(cutout.makeSilhouette(maskImage(mask)))
+
+    assert silhouette[150:153, 10:90].mean() > 0.9
+
+
+def test_many_spurs_are_removed_quickly():
+    # 큰 사진의 털 많은 가장자리처럼 잔털이 수천 개
+    mask = np.zeros((1000, 1000), np.uint8)
+    mask[100:900, 100:900] = 1
+    mask[100:900:2, 900:904] = 1  # 오른쪽 잔털 400개
+    mask[100:900:2, 96:100] = 1  # 왼쪽 잔털 400개
+    mask[96:100, 100:900:2] = 1  # 위쪽 잔털 400개
+    startTime = time.monotonic()
+
+    silhouette = opaqueMask(cutout.makeSilhouette(maskImage(mask)))
+
+    assert time.monotonic() - startTime < 3
+    assert silhouette[:, 905:].sum() == 0 and silhouette[:, :95].sum() == 0
 
 
 def test_thin_subject_is_not_erased():
