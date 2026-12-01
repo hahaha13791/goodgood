@@ -1,6 +1,7 @@
 """④ 자동 임계값 엣지, ⑤ 윤곽선 찾기·작은 선 지우기·점 줄이기.
 
 순서: toWorkImage → findOutline(바깥 윤곽) + detectEdges(안쪽 선) → findLines(선 나누기·잡티 지우기)
+      → simplifyLines(점 줄이기·모서리 다듬기, 선 개수 제한)
 
 정리된 그림(cleanCutout·makeSilhouette 결과)은 사진마다 크기가 76~1200px로 제각각이라,
 먼저 작업 크기(line_work_px)로 맞춘다. 그래야 선 길이·두께 같은 기준값을 그림 크기와 상관없이
@@ -15,6 +16,8 @@ from image_pipeline.config import loadPipelineConfig
 
 # 투명도가 이 값 이상이면 대상으로 본다 (정리된 그림은 0 아니면 255라 가운데 값을 쓴다)
 SUBJECT_ALPHA = 128
+# 모서리 다듬기(Chaikin)가 변마다 양 끝을 깎는 비율
+CHAIKIN_CUT_RATIO = 0.25
 
 
 def toWorkImage(cleanImage: Image.Image) -> Image.Image:
@@ -104,11 +107,57 @@ def drawLines(
     """확인용 그림: 흰 바탕에 바깥 윤곽선(검정)과 안쪽 선(파랑)."""
     size = workImage.size
     canvas = np.full((size[1], size[0], 3), 255, np.uint8)
-    cv2.drawContours(canvas, lines, -1, (40, 90, 200), 1)
-    cv2.drawContours(canvas, outline, -1, (0, 0, 0), 1)
+    cv2.drawContours(canvas, [_toPixelContour(line) for line in lines], -1, (40, 90, 200), 1)
+    cv2.drawContours(canvas, [_toPixelContour(part) for part in outline], -1, (0, 0, 0), 1)
     return Image.fromarray(canvas, "RGB")
 
 
-def simplifyContours(edgeImage: np.ndarray, minLengthPx: int) -> list[np.ndarray]:
-    """짧은 선을 버리고 남은 윤곽선의 점 개수를 줄인다."""
-    raise NotImplementedError  # TODO(#40): P5-3
+def _toPixelContour(points: np.ndarray) -> np.ndarray:
+    """실수 점 목록이나 OpenCV 윤곽선을 그리기용 정수 윤곽선 (N, 1, 2)로."""
+    return np.round(np.asarray(points).reshape(-1, 2)).astype(np.int32).reshape(-1, 1, 2)
+
+
+def simplifyLines(contours: list[np.ndarray], maxCount: int | None = None) -> list[np.ndarray]:
+    """윤곽선마다 점을 줄이고(approxPolyDP) 모서리를 부드럽게 다듬는다. (N, 2) 실수 배열 목록.
+
+    maxCount가 있으면 긴 선부터 그 개수까지만 남긴다. 둘레가 min_contour_length_px보다 짧은 선
+    (작은 바깥 조각 등)과 점이 하나만 남는 선은 버린다.
+    주의: 곧은 선은 점을 줄이면 양 끝점 2개만 남는다. 그래도 선이므로 버리지 않는다.
+    """
+    config = loadPipelineConfig()
+    ordered = sorted(contours, key=lambda contour: cv2.arcLength(contour, True), reverse=True)
+    if maxCount is not None:
+        ordered = ordered[:maxCount]
+    simplified: list[np.ndarray] = []
+    for contour in ordered:
+        if cv2.arcLength(contour, True) < config["min_contour_length_px"]:
+            continue
+        points = cv2.approxPolyDP(contour, config["line_simplify_px"], True).reshape(-1, 2)
+        if len(points) < 2:
+            continue
+        points = points.astype(np.float32)
+        if len(points) > 2:
+            # 곧은 선(점 2개)은 다듬을 모서리가 없고, 다듬으면 양 끝이 깎여 길이가 절반이 된다
+            points = _smoothCorners(
+                points, config["line_smooth_iterations"], config["line_smooth_px"]
+            )
+        simplified.append(points)
+    return simplified
+
+
+def _smoothCorners(points: np.ndarray, iterations: int, maxCutPx: float) -> np.ndarray:
+    """닫힌 선의 모서리를 깎아 부드럽게 한다 (Chaikin). 한 번 할 때마다 점이 두 배가 된다.
+
+    주의: Chaikin은 변마다 양 끝을 길이의 25%씩 깎는다. 점을 줄인 뒤라 변이 길어서 그대로 두면
+    정사각형이 팔각형이 되고 꺾인 선의 끝이 짧아진다. 그래서 깎는 길이를 maxCutPx로 묶는다.
+    """
+    for _ in range(iterations):
+        nextPoints = np.roll(points, -1, axis=0)
+        edge = nextPoints - points
+        lengths = np.linalg.norm(edge, axis=1, keepdims=True)
+        cutRatio = np.minimum(CHAIKIN_CUT_RATIO, maxCutPx / np.maximum(lengths, 1e-6))
+        smoothed = np.empty((len(points) * 2, 2), np.float32)
+        smoothed[0::2] = points + edge * cutRatio
+        smoothed[1::2] = nextPoints - edge * cutRatio
+        points = smoothed
+    return points

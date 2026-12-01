@@ -25,5 +25,9 @@
   "edge_blur_px": 1.5,
   "edge_min_threshold": 20,
   "edge_inset_px": 4,
-  "min_contour_length_px": 20
+  "min_contour_length_px": 20,
+  "line_simplify_px": 1.5,
+  "line_smooth_iterations": 1,
+  "line_smooth_px": 4,
+  "max_lines": 40
 }

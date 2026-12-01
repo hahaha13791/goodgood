@@ -1,5 +1,6 @@
 """④⑤ 엣지·윤곽선(edges.py). 진짜 모델 테스트는 이 PC에 모델 파일이 있을 때만 돈다."""
 
+import cv2
 import numpy as np
 import pytest
 from PIL import Image, ImageDraw
@@ -246,3 +247,125 @@ def test_outline_is_not_filtered_by_line_length(monkeypatch):
 
 def test_find_lines_on_empty_image():
     assert edges.findLines(np.zeros((WORK_PX, WORK_PX), np.uint8)) == []
+
+
+# ── 점 줄이기와 모서리 다듬기 (simplifyLines)
+
+
+def circleContour(radiusPx: int = 150) -> np.ndarray:
+    mask = np.zeros((WORK_PX, WORK_PX), np.uint8)
+    cv2.circle(mask, (256, 256), radiusPx, 1, -1)
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    return contours[0]
+
+
+def filledArea(points: np.ndarray) -> np.ndarray:
+    mask = np.zeros((WORK_PX, WORK_PX), np.uint8)
+    cv2.fillPoly(mask, [np.round(points.reshape(-1, 2)).astype(np.int32)], 1)
+    return mask.astype(bool)
+
+
+def test_simplify_cuts_points_but_keeps_shape():
+    contour = circleContour()
+
+    [simplified] = edges.simplifyLines([contour])
+
+    assert len(simplified) < len(contour) * 0.2  # 점이 80% 넘게 줄어듦
+    before, after = filledArea(contour), filledArea(simplified)
+    overlap = (before & after).sum() / (before | after).sum()
+    assert overlap > 0.97  # 모양은 그대로
+
+
+def test_simplify_keeps_longest_lines_up_to_limit():
+    contours = [circleContour(radiusPx) for radiusPx in range(20, 220, 4)]  # 50개
+
+    simplified = edges.simplifyLines(contours, maxCount=40)
+
+    assert len(simplified) == 40
+    radii = sorted(np.ptp(points[:, 0]) / 2 for points in simplified)
+    assert radii[0] > 50  # 짧은(작은) 원부터 빠짐
+
+
+@pytest.mark.parametrize("iterations", [0, 1, 2])
+def test_corner_smoothing_comes_from_settings(iterations, monkeypatch):
+    config = {**edges.loadPipelineConfig(), "line_smooth_iterations": iterations}
+    monkeypatch.setattr(edges, "loadPipelineConfig", lambda: config)
+    square = np.array([[[100, 100]], [[300, 100]], [[300, 300]], [[100, 300]]], np.int32)
+
+    [simplified] = edges.simplifyLines([square])
+
+    assert len(simplified) == 4 * 2**iterations  # 한 번 다듬을 때마다 점이 두 배
+
+
+def test_simplify_drops_single_point():
+    dot = np.array([[[100, 100]]], np.int32)
+
+    assert edges.simplifyLines([dot]) == []
+
+
+def test_simplify_keeps_straight_line():
+    # 1px 곧은 선의 윤곽선은 점을 줄이면 양 끝점 2개만 남는다
+    edgeImage = np.zeros((WORK_PX, WORK_PX), np.uint8)
+    edgeImage[50:300, 200] = 255
+
+    simplified = edges.simplifyLines(edges.findLines(edgeImage))
+
+    assert len(simplified) == 1
+    assert np.ptp(simplified[0][:, 1]) > 200  # 세로로 길게 남음
+
+
+def test_real_samples_stay_light(realRembg):
+    photo = fetch.preparePhoto(fetch.fetchPhoto("shared/mock/photos/bar_chart.jpg", 5))
+    workImage = edges.toWorkImage(cutout.cleanCutout(cutout.removeBackground(photo)))
+    maxLines = edges.loadPipelineConfig()["max_lines"]
+
+    outline = edges.simplifyLines(edges.findOutline(workImage))
+    lines = edges.simplifyLines(edges.findLines(edges.detectEdges(workImage)), maxLines)
+
+    assert len(lines) <= maxLines
+    assert sum(len(points) for points in outline + lines) < 1000  # 줄이기 전에는 4천 개 넘음
+
+
+def test_square_keeps_its_corners():
+    """점을 줄인 뒤 모서리를 다듬어도 각진 대상이 팔각형이 되지 않는다."""
+    mask = np.zeros((WORK_PX, WORK_PX), np.uint8)
+    mask[100:400, 100:400] = 1
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+
+    [simplified] = edges.simplifyLines(contours)
+
+    after = filledArea(simplified)
+    assert (mask.astype(bool) & after).sum() / (mask.astype(bool) | after).sum() > 0.97
+
+
+def test_bent_line_keeps_its_length():
+    edgeImage = np.zeros((WORK_PX, WORK_PX), np.uint8)
+    edgeImage[100, 100:300] = 255  # 가로 200px
+    edgeImage[100:300, 300] = 255  # 이어서 세로 200px (ㄱ자)
+
+    [simplified] = edges.simplifyLines(edges.findLines(edgeImage))
+
+    smoothPx = edges.loadPipelineConfig()["line_smooth_px"]
+    assert simplified[:, 0].min() <= 100 + smoothPx  # 왼쪽 끝이 거의 그대로
+    assert simplified[:, 1].max() >= 299 - smoothPx  # 아래쪽 끝도
+
+
+def test_outline_pieces_are_limited():
+    mask = np.zeros((WORK_PX, WORK_PX), np.uint8)
+    mask[200:300, 200:300] = 1  # 몸통
+    for index in range(60):  # 떨어진 잎 60개
+        row, col = 20 + (index // 15) * 30, 20 + (index % 15) * 30
+        mask[row : row + 12, col : col + 12] = 1
+    contours, _ = cv2.findContours(mask, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
+    maxLines = edges.loadPipelineConfig()["max_lines"]
+
+    simplified = edges.simplifyLines(contours, maxLines)
+
+    assert len(simplified) == maxLines
+    assert np.ptp(simplified[0][:, 0]) > 90  # 가장 긴 몸통 윤곽은 남음
+
+
+def test_tiny_outline_pieces_are_dropped():
+    tiny = np.array([[[100, 100]], [[103, 100]], [[103, 103]], [[100, 103]]], np.int32)  # 둘레 12px
+
+    assert edges.simplifyLines([tiny]) == []
