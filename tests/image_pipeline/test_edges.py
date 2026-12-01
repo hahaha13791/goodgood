@@ -186,7 +186,7 @@ def test_generate_person_edges_come_after_silhouette(tmp_path):
 
 
 @pytest.mark.parametrize("photoName", SAMPLE_PHOTOS)
-def test_real_sample_has_one_outline(photoName, realRembg):
+def test_real_sample_has_outline(photoName, realRembg):
     photo = fetch.preparePhoto(fetch.fetchPhoto(f"shared/mock/photos/{photoName}.jpg", 5))
     cleanImage = cutout.cleanCutout(cutout.removeBackground(photo))
     if photoName == "person_speech":
@@ -369,3 +369,78 @@ def test_tiny_outline_pieces_are_dropped():
     tiny = np.array([[[100, 100]], [[103, 100]], [[103, 103]], [[100, 103]]], np.int32)  # 둘레 12px
 
     assert edges.simplifyLines([tiny]) == []
+
+
+# ── 기준값 (목업으로 맞춘 것)
+
+
+def test_white_subject_keeps_colored_detail():
+    """흰 대상 안의 주황 무늬(눈사람 코)를 놓치지 않는다. 밝기 가운데 값 기준이면 놓쳤던 경우."""
+    clean = Image.new("RGBA", (400, 400), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(clean)
+    draw.ellipse((60, 60, 340, 340), fill=(250, 250, 250, 255))
+    draw.polygon([(170, 190), (250, 200), (170, 210)], fill=(235, 130, 40, 255))
+
+    _, edgeImage = edgesOf(clean)
+
+    scale = WORK_PX / 400  # 400px 그림이 작업 크기로 커진 만큼 코 위치도 옮겨진다
+    assert edgeImage[int(185 * scale) : int(215 * scale), int(165 * scale) : int(255 * scale)].any()
+
+
+def gappedPentagon() -> Image.Image:
+    """흰 대상 안에 모서리마다 2px씩 끊긴 검은 오각형 테두리."""
+    clean = Image.new("RGBA", (400, 400), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(clean)
+    draw.ellipse((40, 40, 360, 360), fill=(250, 250, 250, 255))
+    corners = [(200, 110), (290, 175), (255, 280), (145, 280), (110, 175)]
+    for start, end in zip(corners, corners[1:] + corners[:1], strict=True):
+        dx, dy = end[0] - start[0], end[1] - start[1]
+        length = (dx * dx + dy * dy) ** 0.5
+        gap = 3 / length  # 양 끝을 조금씩 남겨 모서리에 틈을 만든다
+        draw.line(
+            (start[0] + dx * gap, start[1] + dy * gap, end[0] - dx * gap, end[1] - dy * gap),
+            fill=(20, 20, 20, 255),
+            width=3,
+        )
+    return clean
+
+
+def test_gap_closing_joins_broken_corners(monkeypatch):
+    lines = edges.findLines(edgesOf(gappedPentagon())[1])
+
+    config = {**edges.loadPipelineConfig(), "edge_close_px": 0}
+    monkeypatch.setattr(edges, "loadPipelineConfig", lambda: config)
+    linesWithoutClosing = edges.findLines(edgesOf(gappedPentagon())[1])
+
+    assert len(lines) < len(
+        linesWithoutClosing
+    )  # 설정값만 바꿔도 결과가 달라지고, 이으면 조각이 줄어듦
+
+
+def stripedSubject(subjectGray: int, stripeGray: int) -> Image.Image:
+    """원 모양 대상 안에 가로 띠 4줄."""
+    image = Image.new("RGBA", (400, 400), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((40, 40, 360, 360), fill=(subjectGray, subjectGray, subjectGray, 255))
+    for top in range(120, 300, 45):
+        draw.rectangle((80, top, 320, top + 20), fill=(stripeGray, stripeGray, stripeGray, 255))
+    return image
+
+
+@pytest.mark.parametrize("contrast", [30, 70])
+def test_same_pattern_gives_same_lines_on_dark_and_bright_subject(contrast):
+    """기준은 밝기 변화량으로 정해서, 대상이 밝든 어둡든 같은 무늬는 같은 선이 된다."""
+    darkLines = edges.findLines(edgesOf(stripedSubject(40, 40 + contrast))[1])
+    brightLines = edges.findLines(edgesOf(stripedSubject(240 - contrast, 240))[1])
+
+    assert len(darkLines) > 0
+    assert len(brightLines) == len(darkLines)
+
+
+def test_blur_can_be_turned_off(monkeypatch):
+    config = {**edges.loadPipelineConfig(), "edge_blur_px": 0}
+    monkeypatch.setattr(edges, "loadPipelineConfig", lambda: config)
+
+    _, edgeImage = edgesOf(makeClean())  # 오류 없이 선을 찾는다
+
+    assert edgeImage.any()

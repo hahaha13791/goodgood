@@ -3,7 +3,7 @@
 순서: toWorkImage → findOutline(바깥 윤곽) + detectEdges(안쪽 선) → findLines(선 나누기·잡티 지우기)
       → simplifyLines(점 줄이기·모서리 다듬기, 선 개수 제한)
 
-정리된 그림(cleanCutout·makeSilhouette 결과)은 사진마다 크기가 76~1200px로 제각각이라,
+정리된 그림(cleanCutout·makeSilhouette 결과)은 사진마다 크기가 76~1228px로 제각각이라,
 먼저 작업 크기(line_work_px)로 맞춘다. 그래야 선 길이·두께 같은 기준값을 그림 크기와 상관없이
 하나로 쓸 수 있다.
 """
@@ -16,6 +16,8 @@ from image_pipeline.config import loadPipelineConfig
 
 # 투명도가 이 값 이상이면 대상으로 본다 (정리된 그림은 0 아니면 255라 가운데 값을 쓴다)
 SUBJECT_ALPHA = 128
+# Sobel(3x3) 밝기 변화량의 가장 큰 값(8 × 255)을 0~255로 줄이는 몫. Otsu는 0~255 값만 받는다.
+GRADIENT_SCALE = 8
 # 모서리 다듬기(Chaikin)가 변마다 양 끝을 깎는 비율
 CHAIKIN_CUT_RATIO = 0.25
 
@@ -44,7 +46,8 @@ def findOutline(workImage: Image.Image) -> list[np.ndarray]:
 def detectEdges(workImage: Image.Image) -> np.ndarray:
     """대상 안쪽의 선(밝기가 크게 바뀌는 곳)을 찾아 0/255 그림으로 돌려준다.
 
-    Canny의 위아래 기준은 대상 밝기의 가운데 값에서 edge_sigma만큼 벌려 사진마다 자동으로 정한다.
+    Canny의 위아래 기준은 대상 안의 밝기 변화량으로 사진마다 자동으로 정한다(_autoThresholds).
+    잠깐 끊긴 선(edge_close_px 이하 틈)은 이어 붙인다.
     바깥 윤곽 바로 안쪽(edge_inset_px)은 비워서 윤곽선이 두 겹으로 생기지 않게 한다.
     배경(투명한 곳)에는 선이 생기지 않는다.
     """
@@ -54,26 +57,46 @@ def detectEdges(workImage: Image.Image) -> np.ndarray:
     if not mask.any():
         return np.zeros(mask.shape, np.uint8)
     gray = cv2.cvtColor(np.ascontiguousarray(pixels[..., :3]), cv2.COLOR_RGB2GRAY)
-    gray = cv2.GaussianBlur(gray, (0, 0), config["edge_blur_px"])
-    lowerThreshold, upperThreshold = _autoThresholds(gray[mask == 1], config["edge_sigma"])
-    edgeImage = cv2.Canny(gray, lowerThreshold, upperThreshold)
+    blurPx = config["edge_blur_px"]
+    if blurPx > 0:  # 0이면 흐리기를 끈다
+        gray = cv2.GaussianBlur(gray, (0, 0), blurPx)
     insetPx = config["edge_inset_px"]
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * insetPx + 1, 2 * insetPx + 1))
     inside = cv2.erode(mask, kernel)
+    lowerThreshold, upperThreshold = _autoThresholds(gray, inside)
+    edgeImage = cv2.Canny(gray, lowerThreshold, upperThreshold)
+    closePx = config["edge_close_px"]
+    if closePx > 0:
+        # 오각형 모서리처럼 Canny가 잠깐 끊어 놓은 곳을 잇는다
+        closeKernel = cv2.getStructuringElement(
+            cv2.MORPH_ELLIPSE, (2 * closePx + 1, 2 * closePx + 1)
+        )
+        edgeImage = cv2.morphologyEx(edgeImage, cv2.MORPH_CLOSE, closeKernel)
     edgeImage[inside == 0] = 0
     return edgeImage
 
 
-def _autoThresholds(subjectGray: np.ndarray, sigma: float) -> tuple[int, int]:
-    """대상 밝기의 가운데 값 ± sigma로 Canny 기준을 정한다.
+def _autoThresholds(gray: np.ndarray, inside: np.ndarray) -> tuple[int, int]:
+    """대상 안쪽의 밝기 변화량(Canny와 같은 Sobel 크기)을 두 무리로 가르는 값(Otsu)을 위 기준,
+    그 edge_low_ratio배를 아래 기준으로 한다.
 
-    주의: 아주 어두운 대상은 가운데 값이 0 근처라 기준도 0이 되어 잡티가 모두 선이 된다.
-    그래서 아래 기준에 최소값(edge_min_threshold)을 둔다.
+    주의: Canny 기준은 "밝기 변화량"과 비교된다. 밝기 값(가운데 값, 밝기 Otsu)으로 정하면 밝은
+    대상일수록 기준이 올라가 같은 무늬도 놓친다(근거: docs/line_drawing_settings.md).
+    무늬가 거의 없는 대상은 기준이 0 근처로 내려가 잡티가 선이 되므로 최소값(edge_min_threshold)을 둔다.
     """
-    minThreshold = loadPipelineConfig()["edge_min_threshold"]
-    median = float(np.median(subjectGray))
-    lowerThreshold = max(minThreshold, int((1 - sigma) * median))
-    upperThreshold = max(lowerThreshold + 1, min(255, int((1 + sigma) * median)))
+    config = loadPipelineConfig()
+    minThreshold = config["edge_min_threshold"]
+    gradientX = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+    gradientY = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+    magnitude = (np.abs(gradientX) + np.abs(gradientY))[inside == 1]
+    if magnitude.size == 0:
+        return minThreshold, 2 * minThreshold
+    scaled = np.clip(magnitude / GRADIENT_SCALE, 0, 255).astype(np.uint8)
+    otsuThreshold, _ = cv2.threshold(
+        scaled.reshape(-1, 1), 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU
+    )
+    upperThreshold = max(int(otsuThreshold) * GRADIENT_SCALE, 2 * minThreshold)
+    lowerThreshold = max(minThreshold, int(upperThreshold * config["edge_low_ratio"]))
     return lowerThreshold, upperThreshold
 
 

@@ -152,7 +152,7 @@ def _tryPath(source: Source, makeFrames, context: StageContext, record: Record):
 
 
 def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
-    """사진 → 배경 제거 → 선 → SVG → 스타일 → 프레임 → PNG. 지금은 배경 제거까지만 있다."""
+    """사진 → 배경 제거 → 선 → SVG → 스타일 → 프레임 → PNG. 지금은 SVG까지만 있다."""
     pipelineInput = context.pipelineInput
     if not pipelineInput.image_url:
         raise StageError("no_image", "image_url 없음")

@@ -40,8 +40,10 @@ def renderSvg(svgText: str) -> np.ndarray:
     return pixels[:, : FRAME_SIZE_PX * 4].reshape(FRAME_SIZE_PX, FRAME_SIZE_PX, 4)
 
 
-def squareOutline(left=100, top=100, right=400, bottom=400) -> list[np.ndarray]:
-    return [np.array([[left, top], [right, top], [right, bottom], [left, bottom]], np.float32)]
+def squareOutline() -> list[np.ndarray]:
+    """작업 크기의 20%~80%를 차지하는 정사각형 (프레임에서는 51~205px)."""
+    low, high = WORK_PX * 0.2, WORK_PX * 0.8
+    return [np.array([[low, low], [high, low], [high, high], [low, high]], np.float32)]
 
 
 def svgFromClean(cleanImage: Image.Image) -> str:
@@ -65,7 +67,7 @@ def test_svg_is_frame_sized_with_work_coordinates():
 
 
 def test_outline_is_filled_shape_and_inner_lines_are_strokes():
-    lines = [np.array([[150, 250], [350, 250]], np.float32)]
+    lines = [np.array([[WORK_PX * 0.3, WORK_PX / 2], [WORK_PX * 0.7, WORK_PX / 2]], np.float32)]
 
     root = ElementTree.fromstring(svg.contoursToSvg(squareOutline(), lines, WORK_PX))
 
@@ -82,7 +84,8 @@ def test_line_width_comes_from_style_in_frame_pixels():
 
     framePx = svg.loadStyle()["line_width_px"]
     expected = framePx * WORK_PX / FRAME_SIZE_PX
-    assert float(root.find(f"{SVG_NS}path[@class='outline']").get("stroke-width")) == expected
+    width = float(root.find(f"{SVG_NS}path[@class='outline']").get("stroke-width"))
+    assert width == pytest.approx(expected, abs=0.05)  # SVG에는 소수 한 자리로 적힌다
 
 
 def test_no_outline_is_low_quality():
@@ -98,9 +101,10 @@ def test_no_outline_is_low_quality():
 def test_svg_draws_filled_shape_with_outline():
     pixels = renderSvg(svg.contoursToSvg(squareOutline(), [], WORK_PX))
 
-    assert tuple(pixels[125, 125]) == (255, 255, 255, 255)  # 가운데는 흰 면
-    assert pixels[20, 20, 3] == 0  # 밖은 투명
-    assert pixels[50, 125, 3] > 0  # 윗변(512 좌표 100 → 256 좌표 50)에 테두리 선
+    edgePx = round(FRAME_SIZE_PX * 0.2)  # 정사각형 윗변이 프레임에서 지나는 줄
+    assert tuple(pixels[128, 128]) == (255, 255, 255, 255)  # 가운데는 흰 면
+    assert pixels[10, 10, 3] == 0  # 밖은 투명
+    assert pixels[edgePx, 128, 3] > 0  # 윗변에 테두리 선
 
 
 def test_ring_svg_has_see_through_hole():
