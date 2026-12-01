@@ -1,6 +1,7 @@
 """오프스크린 Qt에서 시스템 트레이와 앱 생명주기를 검증한다."""
 
 import logging
+import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Never
@@ -613,3 +614,39 @@ def test_repeated_start_and_stop_do_not_duplicate_tray_resources(
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         assert not isValid(icon)
         assert not isValid(menu)
+
+
+def test_stopped_tray_disconnects_overlay_updates(
+    systemTray: SystemTray,
+    trayIcons: list[QSystemTrayIcon],
+    mainWindow: MainWindow,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """메뉴를 삭제한 뒤에도 오버레이를 제어하고 새 메뉴로 다시 연결할 수 있다."""
+    errors: list[BaseException] = []
+    monkeypatch.setattr(sys, "excepthook", lambda _, error, __: errors.append(error))
+
+    assert systemTray.start()
+    menu = trayIcons[-1].contextMenu()
+    assert menu is not None
+    systemTray.stop()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert not isValid(menu)
+
+    mainWindow.showOverlay()
+    mainWindow.setFullscreen(True)
+    assert mainWindow.overlayWindow.isHidden()
+    assert errors == []
+
+    assert systemTray.start()
+    newMenu = trayIcons[-1].contextMenu()
+    assert newMenu is not None
+    showAction = _findAction(newMenu, "오버레이 표시")
+    hideAction = _findAction(newMenu, "오버레이 숨기기")
+    assert not showAction.isEnabled() and hideAction.isEnabled()
+    mainWindow.setFullscreen(False)
+    assert mainWindow.overlayWindow.isVisible()
+    assert not showAction.isEnabled() and hideAction.isEnabled()
+    mainWindow.hideOverlay()
+    assert showAction.isEnabled() and not hideAction.isEnabled()
+    assert errors == []

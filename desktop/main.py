@@ -21,6 +21,7 @@ def main() -> int:
     hotkey = HotkeyManager(app, settings.toggle_hotkey, window.toggleOverlay)
     hotkey.register()
     fullscreenMonitor = FullscreenMonitor(app)
+    fullscreenMonitor.fullscreenChanged.connect(window.setFullscreen)
     window.show()
     fullscreenMonitor.start()
     return app.exec()
