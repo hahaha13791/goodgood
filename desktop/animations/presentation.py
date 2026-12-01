@@ -57,7 +57,15 @@ class OverlayPresentation(QObject):
         """현재 프레임과 남은 표시 시간을 전체화면 동안 보존한다."""
         if self._timeline.state() == QAbstractAnimation.State.Running:
             self._timeline.pause()
-            self._player.pause()
+        self._player.pause()
+
+    def setHoverPaused(self, isHovered: bool) -> None:
+        """카드를 읽는 동안 이동·퇴장을 보류하고 플립북을 유지한다."""
+        state = self._timeline.state()
+        if isHovered and state == QAbstractAnimation.State.Running:
+            self._timeline.pause()
+        elif not isHovered and state == QAbstractAnimation.State.Paused:
+            self._timeline.resume()
 
     def resume(self) -> None:
         """숨기기 직전의 프레임과 이동 시점에서 표시를 이어간다."""
@@ -77,11 +85,13 @@ class OverlayPresentation(QObject):
 
     @Slot(QImage)
     def _applyFrame(self, frame: QImage) -> None:
+        """현재 프레임 세트가 유효할 때만 오버레이를 갱신한다."""
         if self._hasFrames:
             self._overlay.setFrame(frame)
 
     @Slot(object)
     def _applyPresentation(self, elapsed: float) -> None:
+        """현재 작업 영역과 경과 시간에 맞춰 위치와 불투명도를 계산한다."""
         if self._screen not in QGuiApplication.screens():
             self._screen = self._overlay.screen()
         if self._screen is not None:

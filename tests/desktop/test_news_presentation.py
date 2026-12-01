@@ -1,0 +1,119 @@
+"""호버에 따른 이동과 표시 시간의 변화 및 기존 숨김 동작을 검증한다."""
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from PySide6.QtCore import QAbstractAnimation, QEvent, QVariantAnimation
+from PySide6.QtTest import QSignalSpy
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton
+
+from desktop import main_window
+from desktop.animations.flipbook import FlipbookPlayer
+from desktop.animations.presentation import DISPLAY_DURATION_MS
+from desktop.main_window import MainWindow
+from desktop.overlay_window import OverlayWindow
+from desktop.widgets.news_hover import NewsHover
+from shared.schemas import NextItem
+
+_MOCK_DIR = Path(__file__).resolve().parents[2] / "shared" / "mock"
+
+
+@pytest.fixture
+def animatedNews(mainWindow: MainWindow) -> MainWindow:
+    """실제 목업 프레임과 기사가 연결된 오버레이를 표시한다."""
+    mockItems = json.loads((_MOCK_DIR / "next_items.json").read_text(encoding="utf-8"))
+    article = NextItem.model_validate(mockItems[0])
+    assert mainWindow.updateNewsFrames(_MOCK_DIR / "frames" / article.id, article)
+    mainWindow.showOverlay()
+    return mainWindow
+
+
+def test_hover_pauses_motion_and_resumes_remaining_display_time(
+    animatedNews: MainWindow, hoverOverlay: Callable[[OverlayWindow], None]
+) -> None:
+    """카드 위에서도 이동 시간이 멈추고 벗어나면 같은 지점에서 이어진다."""
+    overlay = animatedNews.overlayWindow
+    card = animatedNews.newsCard
+    timeline = animatedNews.findChild(QVariantAnimation)
+    player = animatedNews.findChild(FlipbookPlayer)
+    hover = animatedNews.findChild(NewsHover)
+    assert timeline is not None and player is not None and hover is not None
+    changes = QSignalSpy(hover.hoverChanged)
+    timeline.setCurrentTime(DISPLAY_DURATION_MS - 60)
+    hoverOverlay(overlay)
+    pausedTime = timeline.currentTime()
+    pausedPosition = overlay.pos()
+    assert card.isVisible() and player.isPlaying()
+    assert timeline.state() == QAbstractAnimation.State.Paused
+
+    QApplication.sendEvent(overlay, QEvent(QEvent.Type.Leave))
+    QApplication.sendEvent(card, QEvent(QEvent.Type.Enter))
+    frames = QSignalSpy(player.frameChanged)
+    assert frames.wait(1000)
+    assert card.isVisible() and changes.count() == 1
+    assert overlay.pos() == pausedPosition and timeline.currentTime() == pausedTime
+
+    QApplication.sendEvent(card, QEvent(QEvent.Type.Leave))
+    assert changes.wait(1000)
+    assert not card.isVisible() and overlay.isVisible()
+    assert timeline.state() == QAbstractAnimation.State.Running
+    assert timeline.currentTime() == pausedTime
+    timeline.setCurrentTime(timeline.duration())
+    assert overlay.isHidden() and card.isHidden()
+
+
+@pytest.mark.parametrize("reason", ("fullscreen", "manual", "close"))
+def test_hiding_while_hovered_also_closes_card(
+    animatedNews: MainWindow, reason: str, hoverOverlay: Callable[[OverlayWindow], None]
+) -> None:
+    """숨김과 종료에서 카드와 플립북이 남지 않는다."""
+    overlay = animatedNews.overlayWindow
+    card = animatedNews.newsCard
+    timeline = animatedNews.findChild(QVariantAnimation)
+    player = animatedNews.findChild(FlipbookPlayer)
+    assert timeline is not None and player is not None
+    hoverOverlay(overlay)
+    assert card.isVisible()
+
+    if reason == "fullscreen":
+        animatedNews.setFullscreen(True)
+        assert timeline.state() == QAbstractAnimation.State.Paused
+    elif reason == "manual":
+        animatedNews.hideOverlay()
+        assert timeline.state() == QAbstractAnimation.State.Stopped
+    else:
+        assert animatedNews.close()
+        assert timeline.state() == QAbstractAnimation.State.Stopped
+    assert overlay.isHidden() and card.isHidden() and not player.isPlaying()
+
+    if reason == "fullscreen":
+        animatedNews.setFullscreen(False)
+        assert overlay.isVisible() and card.isHidden() and player.isPlaying()
+
+
+def test_open_button_uses_current_article_and_reports_failure(
+    animatedNews: MainWindow,
+    monkeypatch: pytest.MonkeyPatch,
+    hoverOverlay: Callable[[OverlayWindow], None],
+) -> None:
+    """호버 카드 버튼만 원문을 열고 실패한 경우 카드에 안내한다."""
+    openedUrls: list[str] = []
+
+    def openArticle(url: str) -> bool:
+        openedUrls.append(url)
+        return len(openedUrls) > 1
+
+    monkeypatch.setattr(main_window, "openArticle", openArticle)
+    hoverOverlay(animatedNews.overlayWindow)
+    card = animatedNews.newsCard
+    button = card.findChild(QPushButton)
+    errorLabel = card.findChild(QLabel)
+    assert card.isVisible() and button is not None and errorLabel is not None
+    assert errorLabel.isHidden() and not openedUrls
+    button.click()
+    assert errorLabel.isVisible()
+    button.click()
+    assert errorLabel.isHidden()
+    assert openedUrls == ["https://example.com/news/1000"] * 2
