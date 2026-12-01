@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import QAbstractAnimation, Qt, QVariantAnimation
 from PySide6.QtGui import QImage
-from PySide6.QtTest import QSignalSpy
+from PySide6.QtTest import QSignalSpy, QTest
 
 from desktop.animations.flipbook import FlipbookPlayer
 from desktop.animations.motion import bottomEdgePosition
@@ -88,3 +88,60 @@ def test_bad_frame_update_keeps_playing_and_static_image_replaces_it(
     overlay.render(rendered)
     assert rendered == staticImage
     assert not player.isPlaying() and overlay.windowOpacity() == 1.0
+
+
+def test_fullscreen_freezes_and_restores_the_same_animation(mainWindow: MainWindow) -> None:
+    """뉴스 갱신을 막아도 전체화면 이후 기존 프레임과 남은 시간을 복구한다."""
+    assert mainWindow.updateNewsFrames(MOCK_FRAMES)
+    mainWindow.showOverlay()
+    overlay = mainWindow.overlayWindow
+    timeline = mainWindow.findChild(QVariantAnimation)
+    player = mainWindow.findChild(FlipbookPlayer)
+    assert timeline is not None and player is not None
+    frames = QSignalSpy(player.frameChanged)
+    visibility = QSignalSpy(overlay.visibilityChanged)
+    assert frames.wait(1000)
+    timeline.setCurrentTime(DISPLAY_DURATION_MS - 80)
+    mainWindow.pauseNewsDisplay()
+    mainWindow.setFullscreen(True)
+    pausedTime = timeline.currentTime()
+    position = overlay.pos()
+    assert overlay.isHidden() and not player.isPlaying()
+    assert timeline.state() == QAbstractAnimation.State.Paused
+    assert not mainWindow.updateNewsFrames(MOCK_FRAMES)
+
+    mainWindow.setFullscreen(True)
+    QTest.qWait(timeline.duration() - pausedTime + 100)
+    assert frames.count() == 1 and visibility.count() == 1
+    assert timeline.currentTime() == pausedTime and overlay.pos() == position
+
+    mainWindow.setFullscreen(False)
+    mainWindow.setFullscreen(False)
+    assert mainWindow.overlayWindow is overlay and overlay.isVisible()
+    assert mainWindow.isNewsDisplayPaused() and player.isPlaying()
+    assert timeline.currentTime() == pausedTime
+    assert overlay.pos() == position and frames.count() == 1 and visibility.count() == 2
+    assert frames.wait(1000)
+    assert visibility.wait(1000)
+    assert overlay.isHidden() and not player.isPlaying()
+
+
+@pytest.mark.parametrize("hideReason", ("manual", "close"))
+def test_hiding_or_closing_during_fullscreen_stops_animation(
+    mainWindow: MainWindow, hideReason: str
+) -> None:
+    """자동 숨김 중 직접 숨기거나 닫으면 재생과 이동이 정리된다."""
+    assert mainWindow.updateNewsFrames(MOCK_FRAMES)
+    mainWindow.showOverlay()
+    overlay = mainWindow.overlayWindow
+    timeline = mainWindow.findChild(QVariantAnimation)
+    player = mainWindow.findChild(FlipbookPlayer)
+    assert timeline is not None and player is not None
+    mainWindow.setFullscreen(True)
+    if hideReason == "manual":
+        mainWindow.toggleOverlay()
+    else:
+        assert mainWindow.close()
+    mainWindow.setFullscreen(False)
+    assert overlay.isHidden() and not player.isPlaying()
+    assert timeline.state() == QAbstractAnimation.State.Stopped

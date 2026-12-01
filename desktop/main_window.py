@@ -73,8 +73,12 @@ class MainWindow(QMainWindow):
         isVisible = self._dnd.setFullscreen(isActive, self._overlayWindow.isVisible())
         if isVisible is None:
             self.overlayControlsChanged.emit()
+        elif isVisible:
+            self._presentation.resume()
+            self._overlayWindow.show()
         else:
-            self._overlayWindow.setVisible(isVisible)
+            self._presentation.pause()
+            self._overlayWindow.hide()
 
     def toggleOverlay(self) -> None:
         """오버레이를 전환하거나 전체화면 중 자동 복구를 취소한다."""
@@ -129,5 +133,6 @@ class MainWindow(QMainWindow):
 
     @Slot()
     def _closeOverlay(self) -> None:
+        self._dnd.cancelOverlayRestoration()
         self._overlayWindow.closeIfNeeded()
         self._presentation.stop()

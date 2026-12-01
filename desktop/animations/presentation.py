@@ -53,6 +53,21 @@ class OverlayPresentation(QObject):
         self._timeline.start()
         self._player.start()
 
+    def pause(self) -> None:
+        """현재 프레임과 남은 표시 시간을 전체화면 동안 보존한다."""
+        if self._timeline.state() == QAbstractAnimation.State.Running:
+            self._timeline.pause()
+            self._player.pause()
+
+    def resume(self) -> None:
+        """숨기기 직전의 프레임과 이동 시점에서 표시를 이어간다."""
+        if self._timeline.state() == QAbstractAnimation.State.Paused:
+            self._applyPresentation(self._timeline.currentTime())
+            self._timeline.resume()
+            self._player.start()
+        else:
+            self.start()
+
     def stop(self) -> None:
         """프레임과 이동을 중단하고 다음 표시를 준비한다."""
         self._timeline.stop()
