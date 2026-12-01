@@ -1,0 +1,107 @@
+"""B 서버 API. 응답 모양은 shared/mock/mock_server.py와 같다.
+
+실행:  python -m server.api
+주소:  shared.config.SERVER_URL (http://127.0.0.1:8000)
+
+- GET  /next                  보여줄 기사 한 건, 없으면 204
+- GET  /frames/{폴더}/{파일}  generated/frames/ 아래 프레임 그림
+- POST /events                shown/opened 기록, 늘 204 (형식 오류만 422)
+- GET  /health                연결 상태와 마지막 수집 시각
+- GET  /feed                  준비된 기사 목록 (디버깅용)
+"""
+
+import logging
+import sqlite3
+from collections.abc import Iterator
+from datetime import datetime
+from typing import Annotated
+from urllib.parse import urlsplit
+
+from fastapi import Depends, FastAPI, HTTPException, Response
+from fastapi.responses import FileResponse
+
+from server import db
+from server.selector import pickNext, toNextItem
+from shared.config import FRAMES_DIR, SERVER_URL
+from shared.schemas import EventIn, Health, NextItem
+
+logger = logging.getLogger(__name__)
+
+app = FastAPI(title="B 서버")
+
+# 모르는 id는 SELECT가 빈 결과라 아무것도 넣지 않는다(/events는 모르는 id를 무시하는 약속).
+SHOWN_SQL = """
+INSERT INTO article_views (id, shown_count, last_shown_at)
+SELECT id, 1, :now FROM articles WHERE id = :id
+ON CONFLICT (id) DO UPDATE SET shown_count = shown_count + 1, last_shown_at = excluded.last_shown_at
+"""
+# 처음 연 시각만 남긴다. 다시 열어도 바꾸지 않는다.
+OPENED_SQL = """
+INSERT INTO article_views (id, opened_at)
+SELECT id, :now FROM articles WHERE id = :id
+ON CONFLICT (id) DO UPDATE SET opened_at = COALESCE(opened_at, excluded.opened_at)
+"""
+
+
+def getConnection() -> Iterator[sqlite3.Connection]:
+    """요청 하나에 연결 하나. sqlite3 연결은 만든 스레드에서만 써야 해서 요청마다 연다."""
+    connection = db.connect()
+    try:
+        yield connection
+    finally:
+        connection.close()
+
+
+Connection = Annotated[sqlite3.Connection, Depends(getConnection)]
+
+
+@app.get("/next", response_model=NextItem)
+def getNext(connection: Connection) -> NextItem | Response:
+    """보여줄 기사 한 건. 후보가 없으면 204."""
+    item = pickNext(connection)
+    return Response(status_code=204) if item is None else item
+
+
+@app.get("/frames/{subPath:path}")
+def getFrame(subPath: str) -> FileResponse:
+    """프레임 그림 파일. FRAMES_DIR 밖이나 없는 파일은 404."""
+    filePath = (FRAMES_DIR / subPath).resolve()
+    # ../ 같은 경로로 frames 폴더 밖 파일을 읽지 못하게 막는다.
+    if FRAMES_DIR.resolve() not in filePath.parents or not filePath.is_file():
+        raise HTTPException(status_code=404)
+    return FileResponse(filePath)
+
+
+@app.post("/events", status_code=204)
+def postEvent(event: EventIn, connection: Connection) -> Response:
+    """앱이 기사를 띄웠거나(shown) 열었음(opened)을 기록한다. 깨진 본문은 FastAPI가 422로 막는다."""
+    sql = SHOWN_SQL if event.event == "shown" else OPENED_SQL
+    with connection:
+        connection.execute(sql, {"id": event.id, "now": db.toDbTime(datetime.now(db.KST))})
+    logger.info("이벤트 %s %s", event.event, event.id)
+    return Response(status_code=204)
+
+
+@app.get("/health", response_model=Health)
+def getHealth(connection: Connection) -> Health:
+    """DB에 연결되면 ok. 마지막 수집 시각은 성공한 수집 기록에서 가져온다."""
+    # TODO(#102): 스케줄러가 돌고 있는지도 ok에 넣는다.
+    row = connection.execute("SELECT MAX(finished_at) FROM collect_runs WHERE ok = 1").fetchone()
+    return Health(ok=True, last_collected_at=row[0])
+
+
+@app.get("/feed")
+def getFeed(connection: Connection, limit: int = 50) -> dict:
+    """준비된 기사를 최근 수집 순으로. 본 기사·열어본 기사도 포함한다(디버깅용)."""
+    rows = connection.execute(
+        "SELECT * FROM articles WHERE status = 'ready' ORDER BY collected_at DESC LIMIT ?",
+        (limit,),
+    )
+    return {"items": [toNextItem(row).model_dump() for row in rows]}
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    logging.basicConfig(level=logging.INFO)
+    uvicorn.run(app, host="127.0.0.1", port=urlsplit(SERVER_URL).port)

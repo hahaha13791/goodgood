@@ -82,10 +82,11 @@ CREATE TABLE IF NOT EXISTS collect_runs (
 def connect(dbPath: Path = DB_PATH) -> sqlite3.Connection:
     """DB에 연결하고 표가 없으면 만든다.
 
-    주의: sqlite3 연결은 만든 스레드에서만 쓴다. 스케줄러 작업과 API 요청은 각자 connect한다.
+    주의: 연결 하나를 두 곳에서 동시에 쓰지 않는다. 스케줄러 작업과 API 요청은 각자 connect한다.
     """
     dbPath.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(dbPath)
+    # FastAPI는 의존성과 엔드포인트를 다른 스레드에서 부를 수 있다. 차례로만 쓰므로 스레드 검사를 끈다.
+    connection = sqlite3.connect(dbPath, check_same_thread=False)
     connection.row_factory = sqlite3.Row
     # WAL: 워커가 쓰는 동안에도 API가 읽을 수 있게 한다.
     connection.execute("PRAGMA journal_mode = WAL")

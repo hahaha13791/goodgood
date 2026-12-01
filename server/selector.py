@@ -44,8 +44,11 @@ def pickNext(connection: sqlite3.Connection, now: datetime | None = None) -> Nex
             "shown_max": SHOWN_MAX,
         },
     ).fetchone()
-    if row is None:
-        return None
+    return None if row is None else toNextItem(row)
+
+
+def toNextItem(row: sqlite3.Row) -> NextItem:
+    """articles 행 하나를 앱에 내보낼 NextItem으로 바꾼다."""
     frames = FrameMeta(id=row["id"], category=row["category"], frame_dir=row["frame_dir"])
     return NextItem(
         id=row["id"],
