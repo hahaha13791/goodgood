@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QApplication
 
 from desktop.main_window import MainWindow
 from desktop.settings.settings_store import loadSettings
-from desktop.system.fullscreen_monitor import FullscreenMonitor
+from desktop.system.do_not_disturb import FullscreenMonitor
 from desktop.system.hotkeys import HotkeyManager
 from desktop.widgets.tray_menu import SystemTray
 

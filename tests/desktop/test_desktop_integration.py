@@ -23,8 +23,8 @@ from desktop import main as desktop_main
 from desktop.main_window import MainWindow
 from desktop.overlay_window import OverlayWindow
 from desktop.settings.settings_store import loadSettings
-from desktop.system import fullscreen, hotkeys
-from desktop.system.fullscreen_monitor import FullscreenMonitor
+from desktop.system import do_not_disturb, hotkeys
+from desktop.system.do_not_disturb import FullscreenMonitor
 from desktop.system.hotkeys import HotkeyManager
 from desktop.widgets import tray_menu
 from desktop.widgets.tray_menu import SystemTray
@@ -115,20 +115,20 @@ def runDesktop(
         windowsApi = Mock()
         windowsApi.getForegroundWindow.return_value = 43
         windowsApi.physicalCoordinates.side_effect = nullcontext
-        bounds = fullscreen._Rect(-1920, 0, 0, 1080)
-        workArea = fullscreen._Rect(-1920, 0, 0, 1040)
-        windowsApi.getMonitorInfo.return_value = fullscreen._MonitorInfo(bounds, workArea)
+        bounds = do_not_disturb._Rect(-1920, 0, 0, 1080)
+        workArea = do_not_disturb._Rect(-1920, 0, 0, 1040)
+        windowsApi.getMonitorInfo.return_value = do_not_disturb._MonitorInfo(bounds, workArea)
         externalPid = os.getpid() + 1
-        maximizedWindow = fullscreen._WindowInfo(
-            externalPid, "Chrome_WidgetWin_1", fullscreen._WS_CAPTION, True, workArea, workArea
+        maximizedWindow = do_not_disturb._WindowInfo(
+            externalPid, "Chrome_WidgetWin_1", do_not_disturb._WS_CAPTION, True, workArea, workArea
         )
-        fullscreenWindow = fullscreen._WindowInfo(
+        fullscreenWindow = do_not_disturb._WindowInfo(
             externalPid, "Chrome_WidgetWin_1", 0, False, bounds, bounds
         )
         windowsApi.getWindowInfo.side_effect = lambda _hwnd: (
             fullscreenWindow if fullscreenActive() else maximizedWindow
         )
-        monkeypatch.setattr(fullscreen, "_getWindowsApi", lambda: windowsApi)
+        monkeypatch.setattr(do_not_disturb, "_getWindowsApi", lambda: windowsApi)
 
         def createMonitor(app: QApplication) -> FullscreenMonitor:
             monitor = monitorClass(app)

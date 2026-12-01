@@ -8,8 +8,8 @@ from PySide6.QtCore import QThread, QTimer
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 from desktop import main as desktop_main
-from desktop.system import fullscreen_monitor
-from desktop.system.fullscreen_monitor import FullscreenMonitor
+from desktop.system import do_not_disturb
+from desktop.system.do_not_disturb import FullscreenMonitor
 from desktop.system.hotkeys import HotkeyManager
 
 
@@ -19,7 +19,7 @@ def monitorWithDetector(
 ) -> Iterator[tuple[FullscreenMonitor, Mock]]:
     """Win32 조회 결과를 대신 제공하고 테스트 뒤 타이머를 중지한다."""
     detector = Mock(return_value=False)
-    monkeypatch.setattr(fullscreen_monitor, "isForegroundFullscreen", detector)
+    monkeypatch.setattr(do_not_disturb, "isForegroundFullscreen", detector)
     monitor = FullscreenMonitor(qtApp)
     yield monitor, detector
     monitor.stop()
@@ -120,8 +120,8 @@ def test_main_polls_on_the_gui_thread_and_stops_on_app_quit(
             qtApp.quit()
         return True
 
-    monkeypatch.setattr(fullscreen_monitor, "isForegroundFullscreen", detect)
-    monkeypatch.setattr(fullscreen_monitor, "_POLL_INTERVAL_MS", 1)
+    monkeypatch.setattr(do_not_disturb, "isForegroundFullscreen", detect)
+    monkeypatch.setattr(do_not_disturb, "_POLL_INTERVAL_MS", 1)
     monkeypatch.setattr(desktop_main, "QApplication", lambda _argv: qtApp)
     monkeypatch.setattr(desktop_main, "FullscreenMonitor", createMonitor)
     monkeypatch.setattr(QSystemTrayIcon, "isSystemTrayAvailable", lambda: False)

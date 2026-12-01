@@ -53,10 +53,10 @@ class MainWindow(QMainWindow):
 
     def hideOverlay(self) -> None:
         """오버레이를 숨기고 예정된 자동 복구를 취소한다."""
-        shouldNotify = self._dnd.hasPendingRestore() and not self._overlayWindow.isVisible()
+        isRestoreCancelled = self._dnd.hasPendingRestore() and not self._overlayWindow.isVisible()
         self._dnd.cancelOverlayRestoration()
         self._overlayWindow.hide()
-        if shouldNotify:
+        if isRestoreCancelled:
             self.overlayControlsChanged.emit()
 
     @Slot(bool)
