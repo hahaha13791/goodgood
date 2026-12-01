@@ -6,13 +6,14 @@ from html import escape
 
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPaintEvent, QTextOption
-from PySide6.QtWidgets import QPushButton, QTextBrowser, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QTextBrowser, QVBoxLayout, QWidget
 
 from shared.schemas import NextItem
 
 _CARD_SIZE = (340, 190)
 _CARD_STYLE = """
     QTextBrowser { background: transparent; border: none; color: #182d45; }
+    QLabel { color: #8f2731; }
     QPushButton {
         background: #254e7d;
         border: none;
@@ -65,12 +66,19 @@ class NewsCard(QWidget):
         openButton.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         openButton.setCursor(Qt.CursorShape.PointingHandCursor)
         openButton.clicked.connect(self.openRequested)
+        self._openError = QLabel("원문을 열 수 없습니다.", self)
+        self._openError.setWordWrap(True)
+        self._openError.hide()
+        actions = QHBoxLayout()
+        actions.addWidget(self._openError, 1)
+        actions.addStretch()
+        actions.addWidget(openButton)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 13, 14, 12)
         layout.setSpacing(9)
         layout.addWidget(self._articleText, 1)
-        layout.addWidget(openButton, alignment=Qt.AlignmentFlag.AlignRight)
+        layout.addLayout(actions)
 
     def sizeHint(self) -> QSize:
         """기사 길이와 관계없이 작업 영역 안에 배치할 기본 크기를 반환한다."""
@@ -86,6 +94,7 @@ class NewsCard(QWidget):
 
     def setArticle(self, article: NextItem) -> None:
         """기사의 필드를 텍스트로 표시하고 빠진 언론사와 발행 시각을 생략한다."""
+        self.setOpenError(False)
         publishedText = ""
         if article.published_at:
             # 표시용 시각이 잘못되어도 제목과 요약은 읽을 수 있어야 한다.
@@ -107,3 +116,7 @@ class NewsCard(QWidget):
             parts.append(f"<p>{summary}</p>")
         self._articleText.setHtml("".join(parts))
         self._articleText.verticalScrollBar().setValue(0)
+
+    def setOpenError(self, hasError: bool) -> None:
+        """브라우저로 기사 원문을 열지 못했을 때만 안내를 표시한다."""
+        self._openError.setVisible(hasError)

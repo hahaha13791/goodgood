@@ -6,8 +6,9 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import QAbstractAnimation, QEvent, QVariantAnimation
 from PySide6.QtTest import QSignalSpy
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
+from desktop import main_window
 from desktop.animations.flipbook import FlipbookPlayer
 from desktop.animations.presentation import DISPLAY_DURATION_MS
 from desktop.main_window import MainWindow
@@ -84,3 +85,27 @@ def test_hiding_while_hovered_also_closes_card(animatedNews: MainWindow, reason:
     if reason == "fullscreen":
         animatedNews.setFullscreen(False)
         assert overlay.isVisible() and card.isHidden() and player.isPlaying()
+
+
+def test_open_button_uses_current_article_and_reports_failure(
+    animatedNews: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """호버 카드 버튼만 원문을 열고 실패한 경우 카드에 안내한다."""
+    openedUrls: list[str] = []
+
+    def openArticle(url: str) -> bool:
+        openedUrls.append(url)
+        return len(openedUrls) > 1
+
+    monkeypatch.setattr(main_window, "openArticle", openArticle)
+    QApplication.sendEvent(animatedNews.overlayWindow, QEvent(QEvent.Type.Enter))
+    card = animatedNews.newsCard
+    button = card.findChild(QPushButton)
+    errorLabel = card.findChild(QLabel)
+    assert card.isVisible() and button is not None and errorLabel is not None
+    assert errorLabel.isHidden() and not openedUrls
+    button.click()
+    assert errorLabel.isVisible()
+    button.click()
+    assert errorLabel.isHidden()
+    assert openedUrls == ["https://example.com/news/1000"] * 2

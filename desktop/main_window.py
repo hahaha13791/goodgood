@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication, QMainWindow
 from desktop.animations.frames import loadFrames
 from desktop.animations.presentation import OverlayPresentation
 from desktop.overlay_window import OverlayWindow
+from desktop.system.article_links import openArticle
 from desktop.system.do_not_disturb import DoNotDisturbState
 from desktop.widgets.news_card import NewsCard
 from desktop.widgets.news_hover import NewsHover
@@ -38,7 +39,9 @@ class MainWindow(QMainWindow):
         self._overlayWindow.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
         self._presentation = OverlayPresentation(self._overlayWindow, self)
         self._presentation.finished.connect(self.hideOverlay)
+        self._article: NextItem | None = None
         self._newsCard = NewsCard()
+        self._newsCard.openRequested.connect(self._openCurrentArticle)
         self._newsHover = NewsHover(self._overlayWindow, self._newsCard, self)
         self._newsHover.hoverChanged.connect(self._setHoverPaused)
 
@@ -134,6 +137,7 @@ class MainWindow(QMainWindow):
             return False
         self._overlayWindow.setImage(imagePath)
         self._presentation.useStaticImage()
+        self._article = None
         self._newsHover.setArticle(None)
         return True
 
@@ -147,6 +151,7 @@ class MainWindow(QMainWindow):
             _LOGGER.warning("오버레이 프레임 세트를 불러오지 못했습니다: %s", error)
             return False
         self._presentation.setFrames(frames)
+        self._article = article
         self._newsHover.clear()
         self._newsHover.setArticle(article)
         if self._overlayWindow.isVisible():
@@ -176,3 +181,9 @@ class MainWindow(QMainWindow):
         """전체화면 복구 대기 중에는 카드 닫기가 재생을 재개하지 않게 한다."""
         if self._overlayWindow.isVisible() and not self._dnd.isFullscreen():
             self._presentation.setHoverPaused(isHovered)
+
+    @Slot()
+    def _openCurrentArticle(self) -> None:
+        """사용자가 누른 카드의 원문을 열고 실패하면 카드에 알린다."""
+        if self._article is not None:
+            self._newsCard.setOpenError(not openArticle(self._article.url))
