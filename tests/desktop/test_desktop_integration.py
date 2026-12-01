@@ -1,9 +1,11 @@
-"""실제 앱 진입점에서 트레이, 오버레이와 전역 단축키의 연동을 확인한다."""
+"""실제 앱 진입점에서 전체화면 감지, 트레이, 오버레이와 단축키의 연동을 확인한다."""
 
 import ctypes
 import gc
 import json
+import os
 from collections.abc import Callable, Iterator
+from contextlib import nullcontext
 from ctypes.wintypes import MSG
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,6 +15,7 @@ from weakref import ReferenceType, ref
 import pytest
 from PySide6.QtCore import QByteArray, QCoreApplication, QEvent, QObject, QPoint, Qt, QTimer
 from PySide6.QtGui import QAction, QImage
+from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 from shiboken6 import isValid
 
@@ -20,7 +23,8 @@ from desktop import main as desktop_main
 from desktop.main_window import MainWindow
 from desktop.overlay_window import OverlayWindow
 from desktop.settings.settings_store import loadSettings
-from desktop.system import hotkeys
+from desktop.system import fullscreen, hotkeys
+from desktop.system.fullscreen_monitor import FullscreenMonitor
 from desktop.system.hotkeys import HotkeyManager
 from desktop.widgets import tray_menu
 from desktop.widgets.tray_menu import SystemTray
@@ -49,6 +53,16 @@ class RunningDesktop:
     menu: QMenu
     hotkey: HotkeyManager
     hotkeyId: int
+    fullscreenMonitor: FullscreenMonitor
+    fullscreenActive: Mock
+
+    def setFullscreen(self, active: bool) -> None:
+        """다음 실제 Qt 타이머 주기에 전체화면 상태가 바뀌도록 한다."""
+        assert self.fullscreenMonitor.isFullscreen() != active
+        spy = QSignalSpy(self.fullscreenMonitor.fullscreenChanged)
+        self.fullscreenActive.return_value = active
+        assert spy.wait(1500)
+        assert spy.count() == 1 and spy.at(0) == [active]
 
     def action(self, text: str) -> QAction:
         """메뉴에서 지정한 명령을 찾는다."""
@@ -93,6 +107,44 @@ def runDesktop(
         removedFilterIds: list[int] = []
         objectRefs: list[ReferenceType[object]] = []
         closeCounter = OverlayCloseCounter()
+        monitorClass = desktop_main.FullscreenMonitor
+        monitorRefs: list[ReferenceType[FullscreenMonitor]] = []
+        stopChecks: list[Callable[[], None]] = []
+        timerStopped: list[bool] = []
+        fullscreenActive = Mock(return_value=False)
+        windowsApi = Mock()
+        windowsApi.getForegroundWindow.return_value = 43
+        windowsApi.physicalCoordinates.side_effect = nullcontext
+        bounds = fullscreen._Rect(-1920, 0, 0, 1080)
+        workArea = fullscreen._Rect(-1920, 0, 0, 1040)
+        windowsApi.getMonitorInfo.return_value = fullscreen._MonitorInfo(bounds, workArea)
+        externalPid = os.getpid() + 1
+        maximizedWindow = fullscreen._WindowInfo(
+            externalPid, "Chrome_WidgetWin_1", fullscreen._WS_CAPTION, True, workArea, workArea
+        )
+        fullscreenWindow = fullscreen._WindowInfo(
+            externalPid, "Chrome_WidgetWin_1", 0, False, bounds, bounds
+        )
+        windowsApi.getWindowInfo.side_effect = lambda _hwnd: (
+            fullscreenWindow if fullscreenActive() else maximizedWindow
+        )
+        monkeypatch.setattr(fullscreen, "_getWindowsApi", lambda: windowsApi)
+
+        def createMonitor(app: QApplication) -> FullscreenMonitor:
+            monitor = monitorClass(app)
+            monitorReference = ref(monitor)
+            monitorRefs.append(monitorReference)
+
+            def checkStopped() -> None:
+                instance = monitorReference()
+                timer = instance.findChild(QTimer) if instance is not None else None
+                timerStopped.append(timer is not None and not timer.isActive())
+
+            stopChecks.append(checkStopped)
+            app.aboutToQuit.connect(checkStopped)
+            return monitor
+
+        monkeypatch.setattr(desktop_main, "FullscreenMonitor", createMonitor)
 
         class OffscreenTrayIcon(QSystemTrayIcon):
             """운영체제 트레이의 표시만 대체하고 Qt 메뉴를 유지한다."""
@@ -175,7 +227,16 @@ def runDesktop(
             objectRefs.extend(ref(obj) for obj in (window, overlay, tray, manager, icon, menu))
             overlay.installEventFilter(closeCounter)
 
-            desktop = RunningDesktop(window, icon, menu, manager, hotkeyId)
+            (monitorReference,) = monitorRefs
+            monitor = monitorReference()
+            assert monitor is not None
+            timer = monitor.findChild(QTimer)
+            assert timer is not None and timer.isActive()
+            objectRefs.extend((ref(monitor), ref(timer)))
+
+            desktop = RunningDesktop(
+                window, icon, menu, manager, hotkeyId, monitor, fullscreenActive
+            )
             yield from flow(desktop)
             assert newWindows() == {window, overlay}
             assert window.overlayWindow is overlay
@@ -215,6 +276,7 @@ def runDesktop(
             assert qtApp.quitOnLastWindowClosed() == previousQuitMode
             assert closeCounter.count == 1
             assert removedFilterIds == [managerId]
+            assert timerStopped == [True]
             if errorCode:
                 user32.UnregisterHotKey.assert_not_called()
             else:
@@ -234,6 +296,8 @@ def runDesktop(
             stepTimer.stop()
             watchdog.stop()
             steps.close()
+            for check in stopChecks:
+                qtApp.aboutToQuit.disconnect(check)
             for window in newWindows():
                 if isinstance(window, MainWindow):
                     window.setCloseToTray(False)
@@ -378,3 +442,108 @@ def test_desktop_keeps_tray_controls_and_cleans_up_after_hotkey_registration_fai
 
     runDesktop(flow, errorCode)
     assert f"Windows 오류 {errorCode}" in caplog.text
+
+
+def test_fullscreen_hides_and_restores_existing_overlay(
+    runDesktop: Callable[[DesktopFlow, int], None], tmp_path: Path
+) -> None:
+    """트레이와 단축키 표시를 막고 동일한 이미지가 있는 창을 한 번만 복구한다."""
+    imagePath = tmp_path / "fullscreen-frame.png"
+    frame = _writeFrame(imagePath, Qt.GlobalColor.red)
+
+    def flow(desktop: RunningDesktop) -> Iterator[None]:
+        window = desktop.window
+        overlay = window.overlayWindow
+        assert window.updateNewsImage(imagePath)
+        assert not desktop.fullscreenMonitor.isFullscreen()
+        desktop.action("오버레이 표시").trigger()
+        _assertFrame(overlay, frame)
+        assert overlay.isVisible()
+        changes = QSignalSpy(overlay.visibilityChanged)
+        yield
+
+        desktop.setFullscreen(True)
+        assert not overlay.isVisible() and changes.count() == 1
+        assert not desktop.action("오버레이 표시").isEnabled()
+        desktop.action("오버레이 표시").trigger()
+        window.showOverlay()
+        desktop.pressHotkey()
+        assert not overlay.isVisible()
+
+        timer = desktop.fullscreenMonitor.findChild(QTimer)
+        assert timer is not None
+        checksBefore = desktop.fullscreenActive.call_count
+        QTest.qWait(timer.interval() * 2)
+        assert desktop.fullscreenActive.call_count > checksBefore
+        assert changes.count() == 1
+        yield
+
+        desktop.setFullscreen(False)
+        assert overlay.isVisible() and changes.count() == 2
+        assert window.overlayWindow is overlay
+        _assertFrame(overlay, frame)
+        assert overlay.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+
+        desktop.setFullscreen(True)
+        desktop.setFullscreen(False)
+        assert overlay.isVisible() and changes.count() == 4
+        assert window.overlayWindow is overlay
+        _assertFrame(overlay, frame)
+
+    runDesktop(flow, 0)
+
+
+@pytest.mark.parametrize("hideReason", ("before-entry", "during-fullscreen", "paused"))
+def test_fullscreen_exit_respects_overlay_intent(
+    runDesktop: Callable[[DesktopFlow, int], None], hideReason: str
+) -> None:
+    """직접 숨겼거나 수동 일시정지한 오버레이는 전체화면이 끝나도 숨겨 둔다."""
+
+    def flow(desktop: RunningDesktop) -> Iterator[None]:
+        window = desktop.window
+        overlay = window.overlayWindow
+        desktop.action("오버레이 표시").trigger()
+        assert overlay.isVisible()
+        if hideReason == "before-entry":
+            desktop.action("오버레이 숨기기").trigger()
+            assert not overlay.isVisible()
+
+        desktop.setFullscreen(True)
+        assert not overlay.isVisible()
+        assert not desktop.action("오버레이 표시").isEnabled()
+        if hideReason == "during-fullscreen":
+            assert desktop.action("오버레이 숨기기").isEnabled()
+            desktop.action("오버레이 숨기기").trigger()
+            assert not desktop.action("오버레이 숨기기").isEnabled()
+        elif hideReason == "paused":
+            desktop.action("뉴스 표시 일시정지").trigger()
+            assert window.isNewsDisplayPaused()
+        desktop.pressHotkey()
+        yield
+
+        desktop.setFullscreen(False)
+        assert not overlay.isVisible()
+        if hideReason == "paused":
+            desktop.action("뉴스 표시 재개").trigger()
+            assert not overlay.isVisible()
+        assert desktop.action("오버레이 표시").isEnabled()
+        desktop.pressHotkey()
+        assert overlay.isVisible()
+
+    runDesktop(flow, 0)
+
+
+def test_quit_while_fullscreen_cleans_up_the_hidden_overlay(
+    runDesktop: Callable[[DesktopFlow, int], None],
+) -> None:
+    """자동으로 숨긴 상태에서도 앱을 종료할 수 있고 타이머와 창이 정리된다."""
+
+    def flow(desktop: RunningDesktop) -> Iterator[None]:
+        desktop.action("오버레이 표시").trigger()
+        assert desktop.window.overlayWindow.isVisible()
+        desktop.setFullscreen(True)
+        assert not desktop.window.overlayWindow.isVisible()
+        assert desktop.fullscreenMonitor.isFullscreen()
+        yield
+
+    runDesktop(flow, 0)
