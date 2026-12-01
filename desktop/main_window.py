@@ -14,7 +14,7 @@ from desktop.system.do_not_disturb import DoNotDisturbState
 
 WINDOW_TITLE = "뉴스 시각화"
 WINDOW_SIZE = (800, 600)
-logger = logging.getLogger(__name__)
+_LOGGER = logging.getLogger(__name__)
 
 
 class MainWindow(QMainWindow):
@@ -29,6 +29,7 @@ class MainWindow(QMainWindow):
         self.resize(*WINDOW_SIZE)
         self._closeToTray = False
         self._dnd = DoNotDisturbState()
+        self._initialOverlayPending = False
         self._overlayWindow = OverlayWindow()
         # 독립 창인 오버레이는 앱이 종료될 마지막 창을 결정하지 않는다.
         self._overlayWindow.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
@@ -50,17 +51,31 @@ class MainWindow(QMainWindow):
 
     def canHideOverlay(self) -> bool:
         """현재 오버레이나 자동 복구 대기 상태를 숨길 수 있는지 반환한다."""
-        return self._overlayWindow.isVisible() or self._dnd.hasPendingRestore()
+        return (
+            self._overlayWindow.isVisible()
+            or self._dnd.hasPendingRestore()
+            or self._initialOverlayPending
+        )
+
+    def showInitialOverlay(self) -> None:
+        """개발용 첫 표시를 요청하고 전체화면이면 해제까지 기다린다."""
+        if self._dnd.isFullscreen():
+            self._initialOverlayPending = True
+            self.overlayControlsChanged.emit()
+        else:
+            self.showOverlay()
 
     def showOverlay(self) -> None:
         """전체화면 상태를 확인한 뒤 기존 오버레이를 표시한다."""
         if self.canShowOverlay():
+            self._initialOverlayPending = False
             self._presentation.start()
             self._overlayWindow.show()
 
     def hideOverlay(self) -> None:
         """오버레이를 숨기고 예정된 자동 복구를 취소한다."""
-        isRestoreCancelled = self._dnd.hasPendingRestore() and not self._overlayWindow.isVisible()
+        isRestoreCancelled = self.canHideOverlay() and not self._overlayWindow.isVisible()
+        self._initialOverlayPending = False
         self._dnd.cancelOverlayRestoration()
         self._overlayWindow.hide()
         self._presentation.stop()
@@ -71,6 +86,9 @@ class MainWindow(QMainWindow):
     def setFullscreen(self, isActive: bool) -> None:
         """전체화면 진입·해제에 맞춰 기존 오버레이를 숨기거나 복구한다."""
         isVisible = self._dnd.setFullscreen(isActive, self._overlayWindow.isVisible())
+        if not isActive and self._initialOverlayPending:
+            self.showOverlay()
+            return
         if isVisible is None:
             self.overlayControlsChanged.emit()
         elif isVisible:
@@ -114,7 +132,7 @@ class MainWindow(QMainWindow):
         try:
             frames = loadFrames(directory)
         except (OSError, ValueError) as error:
-            logger.warning("오버레이 프레임 세트를 불러오지 못했습니다: %s", error)
+            _LOGGER.warning("오버레이 프레임 세트를 불러오지 못했습니다: %s", error)
             return False
         self._presentation.setFrames(frames)
         if self._overlayWindow.isVisible():
@@ -133,6 +151,8 @@ class MainWindow(QMainWindow):
 
     @Slot()
     def _closeOverlay(self) -> None:
+        """종료 시 표시 예약과 오버레이 리소스를 정리한다."""
+        self._initialOverlayPending = False
         self._dnd.cancelOverlayRestoration()
         self._overlayWindow.closeIfNeeded()
         self._presentation.stop()

@@ -77,11 +77,13 @@ class OverlayPresentation(QObject):
 
     @Slot(QImage)
     def _applyFrame(self, frame: QImage) -> None:
+        """현재 프레임 세트가 유효할 때만 오버레이를 갱신한다."""
         if self._hasFrames:
             self._overlay.setFrame(frame)
 
     @Slot(object)
     def _applyPresentation(self, elapsed: float) -> None:
+        """현재 작업 영역과 경과 시간에 맞춰 위치와 불투명도를 계산한다."""
         if self._screen not in QGuiApplication.screens():
             self._screen = self._overlay.screen()
         if self._screen is not None:

@@ -30,7 +30,7 @@ def main() -> int:
     window.show()
     fullscreenMonitor.start()
     if args.frames_dir is not None and window.updateNewsFrames(args.frames_dir):
-        window.showOverlay()
+        window.showInitialOverlay()
     return app.exec()
 
 
