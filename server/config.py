@@ -10,3 +10,8 @@ DB_PATH = ROOT / "generated" / "server" / "news.db"
 
 # 표 구조를 바꾸면 1 올린다. db.initDb가 PRAGMA user_version으로 비교한다.
 SCHEMA_VERSION = 1
+
+# /next 후보 조건. 처음 정한 값이고 써 보면서 조정한다.
+FRESH_HOURS = 24  # 이보다 오래전에 모은 기사는 내보내지 않는다
+SHOWN_COOLDOWN_MIN = 60  # 보여준 기사는 이 시간 동안 다시 내보내지 않는다
+SHOWN_MAX = 3  # 이만큼 보여준 기사는 더 내보내지 않는다

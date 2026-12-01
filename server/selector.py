@@ -1,0 +1,62 @@
+"""/next가 내보낼 기사 한 건 고르기.
+
+후보: 준비 끝(ready), 열어본 적 없음, FRESH_HOURS 안에 모음, 보여준 지 SHOWN_COOLDOWN_MIN 지남,
+보여준 횟수 SHOWN_MAX 미만.
+순서: 안 보여준 기사 → 중요도 높은 순 → 트렌드 순위 높은 순 → 최신 기사.
+"""
+
+import json
+import sqlite3
+from datetime import datetime, timedelta
+
+from server.config import FRESH_HOURS, SHOWN_COOLDOWN_MIN, SHOWN_MAX
+from server.db import KST, toDbTime
+from shared.schemas import FrameMeta, NextItem
+
+# 시각은 문자열로 비교한다. DB가 시각 모양을 하나로 강제하므로(db.TIME_GLOB) 순서가 맞다.
+NEXT_SQL = """
+SELECT a.*
+FROM articles a LEFT JOIN article_views v ON v.id = a.id
+WHERE a.status = 'ready'
+  AND v.opened_at IS NULL
+  AND a.collected_at >= :fresh_since
+  AND COALESCE(v.shown_count, 0) < :shown_max
+  AND (v.last_shown_at IS NULL OR v.last_shown_at <= :cooldown_until)
+ORDER BY COALESCE(v.shown_count, 0) > 0,
+         a.importance DESC,
+         a.trend_rank IS NULL, a.trend_rank,
+         a.published_at IS NULL, a.published_at DESC
+LIMIT 1
+"""
+
+
+def pickNext(connection: sqlite3.Connection, now: datetime | None = None) -> NextItem | None:
+    """보여줄 기사 한 건을 NextItem으로 돌려준다. 후보가 없으면 None.
+
+    보여줌 기록은 하지 않는다. 실제로 띄웠는지는 앱이 /events의 shown으로 알려 준다.
+    """
+    now = now or datetime.now(KST)
+    row = connection.execute(
+        NEXT_SQL,
+        {
+            "fresh_since": toDbTime(now - timedelta(hours=FRESH_HOURS)),
+            "cooldown_until": toDbTime(now - timedelta(minutes=SHOWN_COOLDOWN_MIN)),
+            "shown_max": SHOWN_MAX,
+        },
+    ).fetchone()
+    if row is None:
+        return None
+    frames = FrameMeta(id=row["id"], category=row["category"], frame_dir=row["frame_dir"])
+    return NextItem(
+        id=row["id"],
+        category=row["category"],
+        object_en=row["object_en"],
+        object_type=row["object_type"],
+        object_candidates=json.loads(row["object_candidates"]),
+        title=row["title"],
+        source=row["source"],
+        published_at=row["published_at"],
+        url=row["url"],
+        summary=row["summary"],
+        frames_url=frames.framesUrl(),
+    )
