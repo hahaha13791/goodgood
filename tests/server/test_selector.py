@@ -101,3 +101,23 @@ def test_order(connection, winner, loser):
         if shown:
             addView(connection, articleId, shownCount=1, lastShownAt=ago(hours=2))
     assert pickNext(connection, NOW).id == "0000000000000002"
+
+
+def test_avoids_last_shown_category_within_same_importance(connection):
+    addArticle(connection, "0000000000000001", category="life", trend_rank=1)
+    addArticle(connection, "0000000000000002", category="tech", trend_rank=2)
+    assert pickNext(connection, NOW).id == "0000000000000001"
+
+    # 직전에 띄운 기사(쿨다운이라 후보는 아님)가 life면 같은 묶음의 tech가 먼저
+    addArticle(connection, "0000000000000003", category="life")
+    addView(connection, "0000000000000003", shownCount=1, lastShownAt=ago(minutes=5))
+    assert pickNext(connection, NOW).id == "0000000000000002"
+
+
+def test_category_does_not_beat_importance_or_same_category_order(connection):
+    addArticle(connection, "0000000000000001", category="life", importance=5, trend_rank=2)
+    addArticle(connection, "0000000000000002", category="life", importance=5, trend_rank=1)
+    addArticle(connection, "0000000000000003", category="tech", importance=4)
+    addArticle(connection, "0000000000000004", category="life")
+    addView(connection, "0000000000000004", shownCount=1, lastShownAt=ago(minutes=5))
+    assert pickNext(connection, NOW).id == "0000000000000002"

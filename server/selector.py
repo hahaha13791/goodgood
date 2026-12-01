@@ -2,7 +2,8 @@
 
 후보: 준비 끝(ready), 열어본 적 없음, FRESH_HOURS 안에 모음, 보여준 지 SHOWN_COOLDOWN_MIN 지남,
 보여준 횟수 SHOWN_MAX 미만.
-순서: 안 보여준 기사 → 중요도 높은 순 → 트렌드 순위 높은 순 → 최신 기사.
+순서: 안 보여준 기사 → 중요도 높은 순 → 직전에 보여준 것과 다른 카테고리 → 트렌드 순위 높은 순
+→ 최신 기사.
 """
 
 import json
@@ -13,6 +14,9 @@ from server.config import FRESH_HOURS, SHOWN_COOLDOWN_MIN, SHOWN_MAX
 from server.db import KST, toDbTime
 from shared.schemas import FrameMeta, NextItem
 
+# 카테고리 다양성: 안 보여줌 여부·중요도가 같은 묶음 안에서만 직전 카테고리를 뒤로 미룬다.
+# 직전 = /next가 낸 것이 아니라 앱이 실제로 띄운(shown) 것. /next는 띄우기 전에 다시 불릴 수 있어서다.
+# 보여준 기록이 없으면 IS (NULL)이라 모든 행이 같은 값이 되어 순서에 영향이 없다.
 # 시각은 문자열로 비교한다. DB가 시각 모양을 하나로 강제하므로(db.TIME_GLOB) 순서가 맞다.
 NEXT_SQL = """
 SELECT a.*
@@ -24,6 +28,10 @@ WHERE a.status = 'ready'
   AND (v.last_shown_at IS NULL OR v.last_shown_at <= :cooldown_until)
 ORDER BY COALESCE(v.shown_count, 0) > 0,
          a.importance DESC,
+         a.category IS (
+             SELECT pa.category FROM article_views pv JOIN articles pa ON pa.id = pv.id
+             ORDER BY pv.last_shown_at DESC LIMIT 1
+         ),
          a.trend_rank IS NULL, a.trend_rank,
          a.published_at IS NULL, a.published_at DESC
 LIMIT 1
