@@ -1,0 +1,380 @@
+"""실제 앱 진입점에서 트레이, 오버레이와 전역 단축키의 연동을 확인한다."""
+
+import ctypes
+import gc
+import json
+from collections.abc import Callable, Iterator
+from ctypes.wintypes import MSG
+from dataclasses import dataclass
+from pathlib import Path
+from unittest.mock import Mock
+from weakref import ReferenceType, ref
+
+import pytest
+from PySide6.QtCore import QByteArray, QCoreApplication, QEvent, QObject, QPoint, Qt, QTimer
+from PySide6.QtGui import QAction, QImage
+from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+from shiboken6 import isValid
+
+from desktop import main as desktop_main
+from desktop.main_window import MainWindow
+from desktop.overlay_window import OverlayWindow
+from desktop.settings.settings_store import loadSettings
+from desktop.system import hotkeys
+from desktop.system.hotkeys import HotkeyManager
+from desktop.widgets import tray_menu
+from desktop.widgets.tray_menu import SystemTray
+
+WM_HOTKEY = 0x0312
+
+
+class OverlayCloseCounter(QObject):
+    """오버레이에 전달된 Qt 닫기 이벤트를 센다."""
+
+    count = 0
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        """창 동작에 개입하지 않고 닫기 이벤트를 기록한다."""
+        if event.type() == QEvent.Type.Close:
+            self.count += 1
+        return super().eventFilter(watched, event)
+
+
+@dataclass(frozen=True)
+class RunningDesktop:
+    """앱 실행 중의 실제 Qt 객체에 명령을 보낸다."""
+
+    window: MainWindow
+    icon: QSystemTrayIcon
+    menu: QMenu
+    hotkey: HotkeyManager
+    hotkeyId: int
+
+    def action(self, text: str) -> QAction:
+        """메뉴에서 지정한 명령을 찾는다."""
+        (action,) = (action for action in self.menu.actions() if action.text() == text)
+        return action
+
+    def pressHotkey(self) -> None:
+        """실제 구조의 스레드 메시지를 설치된 필터에 전달한다."""
+        message = MSG()
+        message.message = WM_HOTKEY
+        message.wParam = self.hotkeyId
+        eventType = QByteArray(b"windows_generic_MSG")
+        assert self.hotkey.nativeEventFilter(eventType, ctypes.addressof(message)) == (True, 0)
+
+
+type DesktopFlow = Callable[[RunningDesktop], Iterator[None]]
+
+
+@pytest.fixture
+def runDesktop(
+    qtApp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Callable[[DesktopFlow, int], None]:
+    """운영체제 호출을 모킹하고 실제 main()과 Qt 루프에서 시나리오를 실행한다."""
+    configPath = tmp_path / "config.json"
+    configPath.write_text(json.dumps({"toggle_hotkey": "Ctrl+Shift+F8"}), encoding="utf-8")
+    appFactory = Mock(return_value=qtApp)
+    monkeypatch.setattr(desktop_main, "QApplication", appFactory)
+    monkeypatch.setattr(desktop_main, "loadSettings", lambda: loadSettings(configPath))
+
+    def run(flow: DesktopFlow, errorCode: int) -> None:
+        """앱 시작, 시나리오와 종료를 실행하고 남은 Qt 리소스를 확인한다."""
+        user32 = Mock(spec=["RegisterHotKey", "UnregisterHotKey"])
+        user32.RegisterHotKey.return_value = errorCode == 0
+        user32.UnregisterHotKey.return_value = True
+        monkeypatch.setattr(hotkeys, "_IS_WINDOWS", True)
+        monkeypatch.setattr(hotkeys, "_loadUser32", lambda: user32)
+        monkeypatch.setattr(ctypes, "get_last_error", lambda: errorCode, raising=False)
+
+        icons: list[QSystemTrayIcon] = []
+        menus: list[QMenu] = []
+        managerRefs: list[ReferenceType[HotkeyManager]] = []
+        removedFilterIds: list[int] = []
+        objectRefs: list[ReferenceType[object]] = []
+        closeCounter = OverlayCloseCounter()
+
+        class OffscreenTrayIcon(QSystemTrayIcon):
+            """운영체제 트레이의 표시만 대체하고 Qt 메뉴를 유지한다."""
+
+            visible = False
+
+            @staticmethod
+            def isSystemTrayAvailable() -> bool:
+                """오프스크린에서 트레이를 사용할 수 있다고 보고한다."""
+                return True
+
+            def show(self) -> None:
+                """트레이의 표시 요청을 기록한다."""
+                icons.append(self)
+                self.visible = True
+
+            def hide(self) -> None:
+                """트레이의 숨김 요청을 기록한다."""
+                self.visible = False
+
+            def isVisible(self) -> bool:
+                """운영체제의 트레이 표시 상태를 대신 제공한다."""
+                return self.visible
+
+        monkeypatch.setattr(tray_menu, "QSystemTrayIcon", OffscreenTrayIcon)
+        install = qtApp.installNativeEventFilter
+        remove = qtApp.removeNativeEventFilter
+
+        def installFilter(manager: HotkeyManager) -> None:
+            """이벤트 필터를 보관하지 않고 실제 Qt에 설치한다."""
+            managerRefs.append(ref(manager))
+            install(manager)
+
+        def removeFilter(manager: HotkeyManager) -> None:
+            """설치한 필터가 Qt에서 제거되는지 기록한다."""
+            removedFilterIds.append(id(manager))
+            remove(manager)
+
+        monkeypatch.setattr(qtApp, "installNativeEventFilter", installFilter)
+        monkeypatch.setattr(qtApp, "removeNativeEventFilter", removeFilter)
+        previousQuitMode = qtApp.quitOnLastWindowClosed()
+        existingWindows = set(qtApp.topLevelWidgets())
+        completed = False
+        failure: BaseException | None = None
+        managerId = 0
+
+        def newWindows() -> set[MainWindow | OverlayWindow]:
+            """이번 실행에서 생성한 메인 창과 오버레이만 찾는다."""
+            return {
+                widget
+                for widget in qtApp.topLevelWidgets()
+                if isinstance(widget, (MainWindow, OverlayWindow)) and widget not in existingWindows
+            }
+
+        def exercise() -> Iterator[None]:
+            """부팅 시 연결을 확인하고 메뉴의 정상 종료 경로를 실행한다."""
+            nonlocal completed, managerId
+            assert QApplication.instance() is qtApp
+            (window,) = (widget for widget in newWindows() if isinstance(widget, MainWindow))
+            overlay = window.overlayWindow
+            assert newWindows() == {window, overlay}
+            assert window.isVisible() and overlay.isHidden()
+            assert not window.isNewsDisplayPaused()
+            assert not qtApp.quitOnLastWindowClosed()
+
+            (icon,) = icons
+            tray = icon.parent()
+            assert isinstance(tray, SystemTray)
+            assert icon.isVisible()
+            menu = icon.contextMenu()
+            assert isinstance(menu, QMenu)
+            menus.append(menu)
+            (managerRef,) = managerRefs
+            manager = managerRef()
+            assert isinstance(manager, HotkeyManager)
+            managerId = id(manager)
+            assert manager.isRegistered() == (errorCode == 0)
+            hotkeyId = user32.RegisterHotKey.call_args.args[1]
+            user32.RegisterHotKey.assert_called_once_with(None, hotkeyId, 0x4006, 0x77)
+            objectRefs.extend(ref(obj) for obj in (window, overlay, tray, manager, icon, menu))
+            overlay.installEventFilter(closeCounter)
+
+            desktop = RunningDesktop(window, icon, menu, manager, hotkeyId)
+            yield from flow(desktop)
+            assert newWindows() == {window, overlay}
+            assert window.overlayWindow is overlay
+            desktop.action("앱 종료").trigger()
+            completed = True
+
+        steps = exercise()
+        stepTimer = QTimer()
+        stepTimer.setSingleShot(True)
+        watchdog = QTimer()
+        watchdog.setSingleShot(True)
+
+        def advance() -> None:
+            """각 단계 사이에 이벤트 루프가 계속 실행되는지 확인한다."""
+            nonlocal failure
+            try:
+                next(steps)
+            except StopIteration:
+                return
+            except BaseException as error:
+                failure = error
+                qtApp.exit(1)
+            else:
+                stepTimer.start(0)
+
+        stepTimer.timeout.connect(advance)
+        watchdog.timeout.connect(lambda: qtApp.exit(91))
+        stepTimer.start(0)
+        watchdog.start(5000)
+        try:
+            exitCode = desktop_main.main()
+            if failure is not None:
+                raise failure
+            assert exitCode == 0
+            assert completed
+            appFactory.assert_called_once()
+            assert qtApp.quitOnLastWindowClosed() == previousQuitMode
+            assert closeCounter.count == 1
+            assert removedFilterIds == [managerId]
+            if errorCode:
+                user32.UnregisterHotKey.assert_not_called()
+            else:
+                hotkeyId = user32.RegisterHotKey.call_args.args[1]
+                user32.UnregisterHotKey.assert_called_once_with(None, hotkeyId)
+
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            assert not icons[0].isVisible()
+            assert not isValid(icons[0])
+            assert not isValid(menus[0])
+            icons.clear()
+            menus.clear()
+            gc.collect()
+            assert not newWindows()
+            assert all(reference() is None for reference in objectRefs)
+        finally:
+            stepTimer.stop()
+            watchdog.stop()
+            steps.close()
+            for window in newWindows():
+                if isinstance(window, MainWindow):
+                    window.setCloseToTray(False)
+                    window.close()
+                else:
+                    window.closeIfNeeded()
+            qtApp.setQuitOnLastWindowClosed(previousQuitMode)
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+    return run
+
+
+def _writeFrame(path: Path, color: Qt.GlobalColor) -> QImage:
+    """비교에 사용할 투명 PNG를 임시 경로에 저장한다."""
+    image = QImage(9, 7, QImage.Format.Format_ARGB32)
+    image.fill(Qt.GlobalColor.transparent)
+    image.setPixelColor(2, 3, color)
+    assert image.save(str(path), "PNG")
+    return image
+
+
+def _assertFrame(overlay: OverlayWindow, image: QImage) -> None:
+    """현재 표시 중인 오버레이의 픽셀을 원본과 비교한다."""
+    assert overlay.isVisible()
+    rendered = QImage(overlay.size(), QImage.Format.Format_ARGB32)
+    rendered.fill(Qt.GlobalColor.transparent)
+    overlay.render(rendered)
+    assert rendered == image
+
+
+def test_desktop_reopens_and_shares_overlay_between_tray_and_hotkey(
+    runDesktop: Callable[[DesktopFlow, int], None], tmp_path: Path
+) -> None:
+    """실행 중인 앱에서 두 제어 경로와 열린 메뉴를 함께 검증한다."""
+    path = tmp_path / "image.png"
+    image = _writeFrame(path, Qt.GlobalColor.red)
+
+    def flow(desktop: RunningDesktop) -> Iterator[None]:
+        """메인 창을 숨겨도 다음 Qt 이벤트에서 같은 창을 열 수 있다."""
+        window = desktop.window
+        overlay = window.overlayWindow
+        for _ in range(2):
+            assert window.close()
+            yield
+            assert window.isHidden() and desktop.icon.isVisible()
+            desktop.action("메인 창 열기").trigger()
+            assert window.isVisible() and window.overlayWindow is overlay
+        assert window.close()
+        assert window.updateNewsImage(path)
+
+        show = desktop.action("오버레이 표시")
+        hide = desktop.action("오버레이 숨기기")
+        show.trigger()
+        _assertFrame(overlay, image)
+        desktop.menu.popup(QPoint(10, 10))
+        assert desktop.menu.isVisible() and hide.isEnabled() and not show.isEnabled()
+        desktop.pressHotkey()
+        assert overlay.isHidden() and desktop.menu.isVisible()
+        assert show.isEnabled() and not hide.isEnabled()
+        desktop.menu.hide()
+
+        desktop.pressHotkey()
+        _assertFrame(overlay, image)
+        desktop.menu.popup(QPoint(10, 10))
+        assert hide.isEnabled() and not show.isEnabled()
+        desktop.menu.hide()
+        hide.trigger()
+        assert overlay.isHidden() and window.isHidden()
+        desktop.action("메인 창 열기").trigger()
+        show.trigger()
+        _assertFrame(overlay, image)
+
+    runDesktop(flow, 0)
+
+
+def test_desktop_pauses_updates_and_keeps_overlay_controls_available(
+    runDesktop: Callable[[DesktopFlow, int], None], tmp_path: Path
+) -> None:
+    """일시정지와 두 오버레이 제어 경로, 이미지 갱신 및 종료를 연결한다."""
+    firstPath = tmp_path / "first.png"
+    blockedPath = tmp_path / "blocked.png"
+    nextPath = tmp_path / "next.png"
+    firstImage = _writeFrame(firstPath, Qt.GlobalColor.red)
+    _writeFrame(blockedPath, Qt.GlobalColor.green)
+    nextImage = _writeFrame(nextPath, Qt.GlobalColor.blue)
+
+    def flow(desktop: RunningDesktop) -> Iterator[None]:
+        """뉴스 갱신을 막는 동안에도 같은 오버레이를 전환한다."""
+        window = desktop.window
+        overlay = window.overlayWindow
+        assert window.updateNewsImage(firstPath)
+        assert window.close()
+        yield
+        desktop.action("오버레이 표시").trigger()
+        desktop.action("뉴스 표시 일시정지").trigger()
+        assert window.isNewsDisplayPaused()
+        assert not window.updateNewsImage(blockedPath)
+        _assertFrame(overlay, firstImage)
+
+        desktop.pressHotkey()
+        assert overlay.isHidden() and window.isNewsDisplayPaused()
+        desktop.action("오버레이 표시").trigger()
+        _assertFrame(overlay, firstImage)
+        desktop.action("뉴스 표시 재개").trigger()
+        assert not window.isNewsDisplayPaused()
+        _assertFrame(overlay, firstImage)
+        assert window.updateNewsImage(nextPath)
+        _assertFrame(overlay, nextImage)
+
+        desktop.action("뉴스 표시 일시정지").trigger()
+        desktop.action("오버레이 숨기기").trigger()
+        assert window.isNewsDisplayPaused() and window.isHidden() and overlay.isHidden()
+
+    runDesktop(flow, 0)
+
+
+@pytest.mark.parametrize(
+    "errorCode", (pytest.param(1409, id="collision"), pytest.param(5, id="registration-failure"))
+)
+def test_desktop_keeps_tray_controls_and_cleans_up_after_hotkey_registration_failure(
+    runDesktop: Callable[[DesktopFlow, int], None],
+    errorCode: int,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """시작 중 단축키 등록이 실패해도 트레이로 제어하고 종료할 수 있다."""
+
+    def flow(desktop: RunningDesktop) -> Iterator[None]:
+        """등록 실패 후에도 백그라운드 복원과 오버레이 제어를 확인한다."""
+        window = desktop.window
+        assert window.close()
+        yield
+        assert window.isHidden() and desktop.icon.isVisible()
+        desktop.action("메인 창 열기").trigger()
+        assert window.isVisible()
+        desktop.action("오버레이 표시").trigger()
+        assert window.overlayWindow.isVisible()
+        desktop.action("뉴스 표시 일시정지").trigger()
+        desktop.action("뉴스 표시 재개").trigger()
+        assert not window.isNewsDisplayPaused()
+        desktop.action("오버레이 숨기기").trigger()
+        assert window.overlayWindow.isHidden()
+
+    runDesktop(flow, errorCode)
+    assert f"Windows 오류 {errorCode}" in caplog.text
