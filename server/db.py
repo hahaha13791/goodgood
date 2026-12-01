@@ -1,0 +1,104 @@
+"""SQLite 연결과 표 만들기.
+
+표 세 개:
+- articles      : 기사 한 건 (수집 내용, 분석 결과, 상태, 프레임 폴더)
+- article_views : 앱에 몇 번 보여줬는지, 열어봤는지 (/events가 갱신)
+- collect_runs  : 수집 한 번의 기록 (/health의 마지막 수집 시각)
+"""
+
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from server.config import DB_PATH, SCHEMA_VERSION
+
+KST = timezone(timedelta(hours=9))
+
+# 시각 칸은 모두 이 모양 하나(KST, 초 단위)로만 저장한다. selector가 시각을 문자열로 비교하기 때문.
+# 예: 2026-12-01T09:00:00+09:00. 다른 모양은 DB가 CHECK로 막는다.
+TIME_GLOB = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]+09:00"
+
+
+def toDbTime(value: datetime) -> str:
+    """시각을 DB에 넣는 문자열로 바꾼다. 시간대가 없는 값은 어느 시각인지 몰라서 거부한다."""
+    if value.tzinfo is None:
+        raise ValueError(f"시간대가 없는 시각: {value!r}")
+    return value.astimezone(KST).isoformat(timespec="seconds")
+
+
+def timeColumn(column: str, notNull: bool = False) -> str:
+    """시각 칸 정의 한 줄. NULL이면 CHECK를 그냥 통과한다."""
+    nullPart = " NOT NULL" if notNull else ""
+    return f"{column} TEXT{nullPart} CHECK ({column} GLOB '{TIME_GLOB}')"
+
+
+# 상태 흐름: collected → analyzed | hidden → ready | failed
+SCHEMA_SQL = f"""
+CREATE TABLE IF NOT EXISTS articles (
+    id TEXT PRIMARY KEY,
+    url TEXT NOT NULL,
+    title TEXT NOT NULL,
+    source TEXT,
+    summary TEXT NOT NULL DEFAULT '',
+    {timeColumn("published_at")},
+    {timeColumn("collected_at", notNull=True)},
+    keyword TEXT,
+    trend_rank INTEGER,
+    image_url TEXT,
+    status TEXT NOT NULL DEFAULT 'collected'
+        CHECK (status IN ('collected', 'analyzed', 'hidden', 'ready', 'failed')),
+    category TEXT,
+    object_en TEXT NOT NULL DEFAULT '',
+    object_type TEXT NOT NULL DEFAULT 'thing',
+    object_candidates TEXT NOT NULL DEFAULT '[]',
+    importance INTEGER,
+    analyze_error TEXT,
+    frame_dir TEXT,
+    {timeColumn("generated_at")},
+    generate_attempts INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_articles_status ON articles (status, importance);
+CREATE INDEX IF NOT EXISTS idx_articles_collected ON articles (collected_at);
+
+CREATE TABLE IF NOT EXISTS article_views (
+    id TEXT PRIMARY KEY REFERENCES articles (id),
+    shown_count INTEGER NOT NULL DEFAULT 0,
+    {timeColumn("last_shown_at")},
+    {timeColumn("opened_at")}
+);
+
+CREATE TABLE IF NOT EXISTS collect_runs (
+    run_id INTEGER PRIMARY KEY,
+    {timeColumn("started_at", notNull=True)},
+    {timeColumn("finished_at")},
+    ok INTEGER NOT NULL DEFAULT 0,
+    fetched INTEGER NOT NULL DEFAULT 0,
+    inserted INTEGER NOT NULL DEFAULT 0,
+    error TEXT
+);
+"""
+
+
+def connect(dbPath: Path = DB_PATH) -> sqlite3.Connection:
+    """DB에 연결하고 표가 없으면 만든다.
+
+    주의: sqlite3 연결은 만든 스레드에서만 쓴다. 스케줄러 작업과 API 요청은 각자 connect한다.
+    """
+    dbPath.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(dbPath)
+    connection.row_factory = sqlite3.Row
+    # WAL: 워커가 쓰는 동안에도 API가 읽을 수 있게 한다.
+    connection.execute("PRAGMA journal_mode = WAL")
+    connection.execute("PRAGMA foreign_keys = ON")
+    initDb(connection)
+    return connection
+
+
+def initDb(connection: sqlite3.Connection) -> None:
+    """표를 만든다. 이미 있으면 그대로 둔다. DB 버전이 코드보다 새로우면 멈춘다."""
+    version = connection.execute("PRAGMA user_version").fetchone()[0]
+    if version > SCHEMA_VERSION:
+        raise RuntimeError(f"DB 버전 {version}이 코드 버전 {SCHEMA_VERSION}보다 새로움")
+    with connection:
+        connection.executescript(SCHEMA_SQL)
+        connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
