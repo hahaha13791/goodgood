@@ -41,7 +41,7 @@ def windowsApi(monkeypatch: pytest.MonkeyPatch) -> Mock:
         processId=os.getpid() + 1,
         className="Chrome_WidgetWin_1",
         style=WS_POPUP,
-        maximized=False,
+        isMaximized=False,
         bounds=PRIMARY_BOUNDS,
         clientBounds=PRIMARY_BOUNDS,
     )
@@ -51,7 +51,7 @@ def windowsApi(monkeypatch: pytest.MonkeyPatch) -> Mock:
 
 
 @pytest.mark.parametrize(
-    ("bounds", "clientBounds", "workArea", "maximized"),
+    ("bounds", "clientBounds", "workArea", "isMaximized"),
     (
         pytest.param(
             fullscreen._Rect(100, 100, 1200, 800),
@@ -81,13 +81,13 @@ def test_framed_window_is_not_fullscreen(
     bounds: fullscreen._Rect,
     clientBounds: fullscreen._Rect,
     workArea: fullscreen._Rect,
-    maximized: bool,
+    isMaximized: bool,
 ) -> None:
     """일반 창과 최대화 창은 작업표시줄이 자동 숨김이어도 제외한다."""
     windowsApi.getWindowInfo.return_value = replace(
         windowsApi.getWindowInfo.return_value,
-        style=WS_OVERLAPPEDWINDOW | (WS_MAXIMIZE if maximized else 0),
-        maximized=maximized,
+        style=WS_OVERLAPPEDWINDOW | (WS_MAXIMIZE if isMaximized else 0),
+        isMaximized=isMaximized,
         bounds=bounds,
         clientBounds=clientBounds,
     )
@@ -138,14 +138,14 @@ def test_borderless_window_does_not_match_a_different_monitor(windowsApi: Mock) 
 def test_borderless_window_can_be_maximized(windowsApi: Mock) -> None:
     """테두리 없는 앱은 최대화 플래그가 있어도 모니터를 덮으면 전체화면이다."""
     windowsApi.getWindowInfo.return_value = replace(
-        windowsApi.getWindowInfo.return_value, style=WS_POPUP | WS_MAXIMIZE, maximized=True
+        windowsApi.getWindowInfo.return_value, style=WS_POPUP | WS_MAXIMIZE, isMaximized=True
     )
 
     assert fullscreen.isForegroundFullscreen() is True
 
 
 @pytest.mark.parametrize(
-    ("style", "clientBounds", "maximized", "expected"),
+    ("style", "clientBounds", "isMaximized", "expected"),
     (
         pytest.param(WS_CAPTION | WS_POPUP, PRIMARY_BOUNDS, True, False, id="maximized-caption"),
         pytest.param(
@@ -179,15 +179,15 @@ def test_fullscreen_uses_both_window_style_and_client_area(
     windowsApi: Mock,
     style: int,
     clientBounds: fullscreen._Rect,
-    maximized: bool,
+    isMaximized: bool,
     expected: bool,
 ) -> None:
     """프레임 스타일과 실제 앱 콘텐츠 영역을 함께 확인한다."""
     windowsApi.getWindowInfo.return_value = replace(
         windowsApi.getWindowInfo.return_value,
-        style=style | (WS_MAXIMIZE if maximized else 0),
+        style=style | (WS_MAXIMIZE if isMaximized else 0),
         clientBounds=clientBounds,
-        maximized=maximized,
+        isMaximized=isMaximized,
     )
 
     assert fullscreen.isForegroundFullscreen() is expected

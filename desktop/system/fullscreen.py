@@ -20,6 +20,7 @@ _DWMWA_CLOAKED = 14
 _MONITOR_DEFAULTTONULL = 0
 _WS_CAPTION = 0x00C00000
 _WS_MAXIMIZE = 0x01000000
+_CLASS_NAME_MAX_LEN = 256
 _EDGE_TOLERANCE_PX = 1
 _SHELL_WINDOW_CLASSES = frozenset({"progman", "workerw", "shell_traywnd", "shell_secondarytraywnd"})
 
@@ -60,7 +61,7 @@ class _WindowInfo:
     processId: int
     className: str
     style: int
-    maximized: bool
+    isMaximized: bool
     bounds: _Rect
     clientBounds: _Rect
 
@@ -156,7 +157,7 @@ class _WindowsApi:
             return None
 
         processId = DWORD()
-        className = ctypes.create_unicode_buffer(256)
+        className = ctypes.create_unicode_buffer(_CLASS_NAME_MAX_LEN)
         nativeInfo = _NativeWindowInfo(cbSize=ctypes.sizeof(_NativeWindowInfo))
         if (
             not user32.GetWindowThreadProcessId(hwnd, ctypes.byref(processId))
@@ -213,7 +214,7 @@ def _isFullscreen(window: _WindowInfo, monitor: _MonitorInfo) -> bool:
         return False
     # 전체화면 전환 뒤에도 최대화 상태를 유지하는 앱이 있으므로 프레임 정보와 함께 본다.
     # https://chromium.googlesource.com/chromium/src/+/lkgr/ui/views/win/fullscreen_handler.cc
-    if window.maximized and (window.style & _WS_CAPTION) == _WS_CAPTION:
+    if window.isMaximized and (window.style & _WS_CAPTION) == _WS_CAPTION:
         return False
     # 커스텀 프레임과 확장 테두리는 스타일 비트 외에도 실제 콘텐츠 영역을 확인해야 한다.
     return window.clientBounds.isValid() and window.clientBounds.matches(bounds)
