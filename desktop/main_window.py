@@ -40,6 +40,7 @@ class MainWindow(QMainWindow):
         self._presentation.finished.connect(self.hideOverlay)
         self._newsCard = NewsCard()
         self._newsHover = NewsHover(self._overlayWindow, self._newsCard, self)
+        self._newsHover.hoverChanged.connect(self._setHoverPaused)
 
         app = QApplication.instance()
         assert app is not None
@@ -167,5 +168,11 @@ class MainWindow(QMainWindow):
         """종료 시 표시 예약과 오버레이 리소스를 정리한다."""
         self._initialOverlayPending = False
         self._dnd.cancelOverlayRestoration()
-        self._overlayWindow.closeIfNeeded()
         self._presentation.stop()
+        self._overlayWindow.closeIfNeeded()
+
+    @Slot(bool)
+    def _setHoverPaused(self, isHovered: bool) -> None:
+        """전체화면 복구 대기 중에는 카드 닫기가 재생을 재개하지 않게 한다."""
+        if self._overlayWindow.isVisible() and not self._dnd.isFullscreen():
+            self._presentation.setHoverPaused(isHovered)
