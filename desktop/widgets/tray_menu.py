@@ -2,7 +2,7 @@
 
 import logging
 
-from PySide6.QtCore import QObject, Qt, Slot
+from PySide6.QtCore import QMetaObject, QObject, Qt, Slot
 from PySide6.QtWidgets import QApplication, QMenu, QStyle, QSystemTrayIcon
 
 from desktop.main_window import MainWindow
@@ -20,6 +20,7 @@ class SystemTray(QObject):
         self._window = window
         self._icon: QSystemTrayIcon | None = None
         self._menu: QMenu | None = None
+        self._overlayConnections: list[QMetaObject.Connection] = []
         self._quitOnLastWindowClosed: bool
         app.aboutToQuit.connect(self.stop)
 
@@ -81,25 +82,28 @@ class SystemTray(QObject):
         menu.addAction("앱 종료", self._app.quit)
 
         overlay = window.overlayWindow
-        overlay.visibilityChanged.connect(showAction.setDisabled)
-        overlay.visibilityChanged.connect(hideAction.setEnabled)
 
         def syncActions() -> None:
             """현재 오버레이와 뉴스 표시 상태에서 실행할 수 있는 항목을 활성화한다."""
-            overlayVisible = overlay.isVisible()
             newsPaused = window.isNewsDisplayPaused()
-            showAction.setEnabled(not overlayVisible)
-            hideAction.setEnabled(overlayVisible)
+            showAction.setEnabled(window.canShowOverlay())
+            hideAction.setEnabled(window.canHideOverlay())
             pauseAction.setEnabled(not newsPaused)
             resumeAction.setEnabled(newsPaused)
 
         menu.aboutToShow.connect(syncActions)
+        self._overlayConnections.append(overlay.visibilityChanged.connect(syncActions))
+        self._overlayConnections.append(window.overlayControlsChanged.connect(syncActions))
         for action in (showAction, hideAction, pauseAction, resumeAction):
             action.triggered.connect(syncActions)
         syncActions()
 
     def _releaseResources(self) -> None:
-        """아이콘과 메뉴를 숨기고 현재 처리 중인 Qt 이벤트 이후에 삭제한다."""
+        """신호 연결을 해제하고 아이콘과 메뉴를 다음 Qt 이벤트에서 삭제한다."""
+        # 오버레이와 메인 창은 트레이가 사라진 뒤에도 남을 수 있다.
+        for connection in self._overlayConnections:
+            QObject.disconnect(connection)
+        self._overlayConnections.clear()
         if self._icon is not None:
             self._icon.hide()
             self._icon.deleteLater()

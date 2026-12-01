@@ -2,11 +2,12 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal, Slot
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import QApplication, QMainWindow
 
 from desktop.overlay_window import OverlayWindow
+from desktop.system.do_not_disturb import DoNotDisturbState
 
 WINDOW_TITLE = "뉴스 시각화"
 WINDOW_SIZE = (800, 600)
@@ -15,13 +16,15 @@ WINDOW_SIZE = (800, 600)
 class MainWindow(QMainWindow):
     """뉴스 시각화 앱의 메인 창."""
 
+    overlayControlsChanged = Signal()
+
     def __init__(self) -> None:
         """메인 창을 초기화하고 숨겨진 오버레이를 준비한다."""
         super().__init__()
         self.setWindowTitle(WINDOW_TITLE)
         self.resize(*WINDOW_SIZE)
         self._closeToTray = False
-        self._newsDisplayPaused = False
+        self._dnd = DoNotDisturbState()
         self._overlayWindow = OverlayWindow()
         # 독립 창인 오버레이는 앱이 종료될 마지막 창을 결정하지 않는다.
         self._overlayWindow.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
@@ -35,32 +38,54 @@ class MainWindow(QMainWindow):
         """현재 관리 중인 오버레이를 반환한다."""
         return self._overlayWindow
 
+    def canShowOverlay(self) -> bool:
+        """트레이에서 오버레이 표시를 선택할 수 있는지 반환한다."""
+        return self._dnd.canShowOverlay() and not self._overlayWindow.isVisible()
+
+    def canHideOverlay(self) -> bool:
+        """현재 오버레이나 자동 복구 대기 상태를 숨길 수 있는지 반환한다."""
+        return self._overlayWindow.isVisible() or self._dnd.hasPendingRestore()
+
     def showOverlay(self) -> None:
-        """기존 오버레이를 표시한다."""
-        self._overlayWindow.show()
+        """전체화면 상태를 확인한 뒤 기존 오버레이를 표시한다."""
+        if self._dnd.canShowOverlay():
+            self._overlayWindow.show()
 
     def hideOverlay(self) -> None:
-        """이미지를 유지한 채 기존 오버레이를 숨긴다."""
+        """오버레이를 숨기고 예정된 자동 복구를 취소한다."""
+        isRestoreCancelled = self._dnd.hasPendingRestore() and not self._overlayWindow.isVisible()
+        self._dnd.cancelOverlayRestoration()
         self._overlayWindow.hide()
+        if isRestoreCancelled:
+            self.overlayControlsChanged.emit()
+
+    @Slot(bool)
+    def setFullscreen(self, isActive: bool) -> None:
+        """전체화면 진입·해제에 맞춰 기존 오버레이를 숨기거나 복구한다."""
+        isVisible = self._dnd.setFullscreen(isActive, self._overlayWindow.isVisible())
+        if isVisible is None:
+            self.overlayControlsChanged.emit()
+        else:
+            self._overlayWindow.setVisible(isVisible)
 
     def toggleOverlay(self) -> None:
-        """기존 오버레이의 실제 표시 상태를 전환한다."""
-        if self._overlayWindow.isVisible():
+        """오버레이를 전환하거나 전체화면 중 자동 복구를 취소한다."""
+        if self.canHideOverlay():
             self.hideOverlay()
         else:
             self.showOverlay()
 
     def isNewsDisplayPaused(self) -> bool:
         """앱 실행 중 뉴스 이미지 갱신을 일시정지했는지 반환한다."""
-        return self._newsDisplayPaused
+        return self._dnd.isNewsDisplayPaused()
 
     def pauseNewsDisplay(self) -> None:
         """현재 오버레이를 유지한 채 새로운 뉴스 이미지 갱신을 막는다."""
-        self._newsDisplayPaused = True
+        self._dnd.setNewsDisplayPaused(True)
 
     def resumeNewsDisplay(self) -> None:
         """이후에 들어오는 뉴스 이미지 갱신을 허용한다."""
-        self._newsDisplayPaused = False
+        self._dnd.setNewsDisplayPaused(False)
 
     def updateNewsImage(self, imagePath: str | Path) -> bool:
         """GUI 스레드에서 이미지를 적용하면 True, 일시정지 중이면 False를 반환한다."""
