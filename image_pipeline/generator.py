@@ -20,7 +20,7 @@ from PIL import Image
 
 from image_pipeline.config import ASSETS_DIR, loadPipelineConfig
 from image_pipeline.context import Deadline, StageContext, StageError
-from image_pipeline.processors import ai_image, cutout, edges, fetch, placeholder
+from image_pipeline.processors import ai_image, cutout, edges, fetch, placeholder, svg
 from image_pipeline.record import DEBUG_DIR, FailReason, Record, Source, writeRecord
 from shared.config import FRAMES_DIR
 from shared.schemas import (
@@ -176,7 +176,9 @@ def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
     outline = edges.simplifyLines(edges.findOutline(workImage), config["max_lines"])
     lines = edges.simplifyLines(edges.findLines(edges.detectEdges(workImage)), config["max_lines"])
     context.saveDebug("edges", edges.drawLines(workImage, outline, lines))
-    # TODO(#41): 선 정리·SVG부터 렌더링까지 단계를 여기에 연결한다.
+    svgText = svg.contoursToSvg(outline, lines, workImage.width)
+    context.saveDebugText("line", svgText, ".svg")
+    # TODO(#41): SVG를 프레임 PNG로 렌더링하는 단계를 여기에 연결한다.
     raise StageError("internal", "사진 파이프라인 단계가 아직 없음")
 
 
