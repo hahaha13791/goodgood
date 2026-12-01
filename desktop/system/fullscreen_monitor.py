@@ -15,7 +15,7 @@ class FullscreenMonitor(QObject):
     def __init__(self, app: QCoreApplication) -> None:
         """타이머를 준비하고 앱 종료 시 중지하도록 연결한다."""
         super().__init__()
-        self._fullscreen = False
+        self._isFullscreen = False
         self._timer = QTimer(self)
         self._timer.setInterval(_POLL_INTERVAL_MS)
         self._timer.timeout.connect(self._checkFullscreen)
@@ -23,7 +23,7 @@ class FullscreenMonitor(QObject):
 
     def isFullscreen(self) -> bool:
         """마지막으로 확인한 전체화면 상태를 반환한다."""
-        return self._fullscreen
+        return self._isFullscreen
 
     @Slot()
     def start(self) -> None:
@@ -43,7 +43,7 @@ class FullscreenMonitor(QObject):
         """동작 중일 때만 현재 상태를 확인하고 바뀐 경우 알린다."""
         if not self._timer.isActive():
             return
-        fullscreen = isForegroundFullscreen()
-        if fullscreen != self._fullscreen:
-            self._fullscreen = fullscreen
-            self.fullscreenChanged.emit(fullscreen)
+        isFullscreen = isForegroundFullscreen()
+        if isFullscreen != self._isFullscreen:
+            self._isFullscreen = isFullscreen
+            self.fullscreenChanged.emit(isFullscreen)
