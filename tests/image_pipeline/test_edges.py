@@ -196,3 +196,53 @@ def test_real_sample_has_one_outline(photoName, realRembg):
     assert len(edges.findOutline(workImage)) >= 1
     if photoName == "person_speech":
         assert not edgeImage.any()  # 실루엣은 바깥 윤곽선만
+
+
+# ── 선 나누기와 잡티 지우기 (findLines)
+
+
+def makeEdgeImage() -> np.ndarray:
+    """긴 선 하나, 원 하나, 짧은 잡티 여러 개가 있는 안쪽 선 그림."""
+    edgeImage = np.zeros((WORK_PX, WORK_PX), np.uint8)
+    edgeImage[100, 50:250] = 255  # 200px 직선
+    yy, xx = np.ogrid[:WORK_PX, :WORK_PX]
+    ring = np.abs(np.hypot(yy - 350, xx - 350) - 40) < 0.5
+    edgeImage[ring] = 255  # 둘레 약 250px 원
+    for offset in range(0, 200, 40):
+        edgeImage[300 + offset // 4, 60 + offset : 65 + offset] = 255  # 5px 잡티 5개
+    return edgeImage
+
+
+def test_find_lines_splits_and_drops_short_specks():
+    lines = edges.findLines(makeEdgeImage())
+
+    assert len(lines) == 2  # 직선과 원만 남음
+    assert all(line.ndim == 3 and line.shape[1:] == (1, 2) for line in lines)
+
+
+def test_find_lines_keeps_closed_curve_as_one_line():
+    edgeImage = np.zeros((WORK_PX, WORK_PX), np.uint8)
+    yy, xx = np.ogrid[:WORK_PX, :WORK_PX]
+    edgeImage[np.abs(np.hypot(yy - 256, xx - 256) - 60) < 0.5] = 255
+
+    assert len(edges.findLines(edgeImage)) == 1
+
+
+def test_min_line_length_comes_from_settings(monkeypatch):
+    config = {**edges.loadPipelineConfig(), "min_contour_length_px": 300}
+    monkeypatch.setattr(edges, "loadPipelineConfig", lambda: config)
+
+    assert edges.findLines(makeEdgeImage()) == []  # 200px 직선과 원도 짧다고 봄
+
+
+def test_outline_is_not_filtered_by_line_length(monkeypatch):
+    config = {**edges.loadPipelineConfig(), "min_contour_length_px": 100000}
+    monkeypatch.setattr(edges, "loadPipelineConfig", lambda: config)
+    workImage = edges.toWorkImage(makeClean())
+
+    assert edges.findLines(edges.detectEdges(workImage)) == []
+    assert len(edges.findOutline(workImage)) == 1  # 바깥 윤곽선은 그대로
+
+
+def test_find_lines_on_empty_image():
+    assert edges.findLines(np.zeros((WORK_PX, WORK_PX), np.uint8)) == []

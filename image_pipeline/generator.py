@@ -173,8 +173,8 @@ def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
         context.saveDebug("silhouette", cleanImage)
     workImage = edges.toWorkImage(cleanImage)
     outline = edges.findOutline(workImage)
-    edgeImage = edges.detectEdges(workImage)
-    context.saveDebug("edges", edges.drawLines(workImage, outline, edgeImage))
+    lines = edges.findLines(edges.detectEdges(workImage))
+    context.saveDebug("edges", edges.drawLines(workImage, outline, lines))
     # TODO(#41): 선 정리·SVG부터 렌더링까지 단계를 여기에 연결한다.
     raise StageError("internal", "사진 파이프라인 단계가 아직 없음")
 

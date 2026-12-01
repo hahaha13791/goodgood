@@ -1,6 +1,6 @@
 """④ 자동 임계값 엣지, ⑤ 윤곽선 찾기·작은 선 지우기·점 줄이기.
 
-순서: toWorkImage → findOutline(바깥 윤곽) + detectEdges(안쪽 선)
+순서: toWorkImage → findOutline(바깥 윤곽) + detectEdges(안쪽 선) → findLines(선 나누기·잡티 지우기)
 
 정리된 그림(cleanCutout·makeSilhouette 결과)은 사진마다 크기가 76~1200px로 제각각이라,
 먼저 작업 크기(line_work_px)로 맞춘다. 그래야 선 길이·두께 같은 기준값을 그림 크기와 상관없이
@@ -74,16 +74,41 @@ def _autoThresholds(subjectGray: np.ndarray, sigma: float) -> tuple[int, int]:
     return lowerThreshold, upperThreshold
 
 
+def findLines(edgeImage: np.ndarray) -> list[np.ndarray]:
+    """안쪽 선 그림을 이어진 선 하나하나로 나누고, 짧은 선(잡티)은 버린다.
+
+    선 하나는 그 선을 둘러싼 윤곽선(점 목록)이다. 길이는 선을 이루는 픽셀 수로 잰다
+    (선 두께가 1px이라 픽셀 수가 곧 길이). min_contour_length_px보다 짧으면 버린다.
+    바깥 윤곽선(findOutline)은 따로 다루므로 여기서 지워지지 않는다.
+    """
+    minLengthPx = loadPipelineConfig()["min_contour_length_px"]
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(
+        (edgeImage > 0).astype(np.uint8), connectivity=8
+    )
+    lines: list[np.ndarray] = []
+    for label in range(1, count):
+        left, top, width, height, lengthPx = stats[label]
+        if lengthPx < minLengthPx:
+            continue
+        piece = (labels[top : top + height, left : left + width] == label).astype(np.uint8)
+        contours, _ = cv2.findContours(
+            piece, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE, offset=(int(left), int(top))
+        )
+        lines.extend(contours)
+    return lines
+
+
 def drawLines(
-    workImage: Image.Image, outline: list[np.ndarray], edgeImage: np.ndarray
+    workImage: Image.Image, outline: list[np.ndarray], lines: list[np.ndarray]
 ) -> Image.Image:
     """확인용 그림: 흰 바탕에 바깥 윤곽선(검정)과 안쪽 선(파랑)."""
-    canvas = np.full((*edgeImage.shape, 3), 255, np.uint8)
-    canvas[edgeImage > 0] = (40, 90, 200)
+    size = workImage.size
+    canvas = np.full((size[1], size[0], 3), 255, np.uint8)
+    cv2.drawContours(canvas, lines, -1, (40, 90, 200), 1)
     cv2.drawContours(canvas, outline, -1, (0, 0, 0), 1)
     return Image.fromarray(canvas, "RGB")
 
 
 def simplifyContours(edgeImage: np.ndarray, minLengthPx: int) -> list[np.ndarray]:
     """짧은 선을 버리고 남은 윤곽선의 점 개수를 줄인다."""
-    raise NotImplementedError  # TODO(#40): P5-2, P5-3
+    raise NotImplementedError  # TODO(#40): P5-3
