@@ -20,7 +20,7 @@ from PIL import Image
 
 from image_pipeline.config import ASSETS_DIR, loadPipelineConfig
 from image_pipeline.context import Deadline, StageContext, StageError
-from image_pipeline.processors import ai_image, cutout, fetch, placeholder
+from image_pipeline.processors import ai_image, cutout, edges, fetch, placeholder
 from image_pipeline.record import DEBUG_DIR, FailReason, Record, Source, writeRecord
 from shared.config import FRAMES_DIR
 from shared.schemas import (
@@ -171,7 +171,11 @@ def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
         # 실제 인물의 얼굴을 그대로 그리지 않도록 바깥 모양만 남긴다
         cleanImage = cutout.makeSilhouette(cleanImage)
         context.saveDebug("silhouette", cleanImage)
-    # TODO(#41): 선 그림부터 렌더링까지 단계를 여기에 연결한다.
+    workImage = edges.toWorkImage(cleanImage)
+    outline = edges.findOutline(workImage)
+    edgeImage = edges.detectEdges(workImage)
+    context.saveDebug("edges", edges.drawLines(workImage, outline, edgeImage))
+    # TODO(#41): 선 정리·SVG부터 렌더링까지 단계를 여기에 연결한다.
     raise StageError("internal", "사진 파이프라인 단계가 아직 없음")
 
 

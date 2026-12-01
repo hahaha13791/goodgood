@@ -20,6 +20,10 @@
   "max_hole_fill_ratio": 0.05,
   "cutout_margin_ratio": 0.1,
   "silhouette_smooth_px": 2,
+  "line_work_px": 512,
   "edge_sigma": 0.33,
+  "edge_blur_px": 1.5,
+  "edge_min_threshold": 20,
+  "edge_inset_px": 4,
   "min_contour_length_px": 20
 }
