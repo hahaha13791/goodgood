@@ -19,6 +19,7 @@
   "min_cutout_side_px": 64,
   "max_hole_fill_ratio": 0.05,
   "cutout_margin_ratio": 0.1,
+  "silhouette_smooth_px": 2,
   "edge_sigma": 0.33,
   "min_contour_length_px": 20
 }

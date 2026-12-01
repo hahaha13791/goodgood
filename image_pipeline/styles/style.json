@@ -2,6 +2,7 @@
   "line_width_px": 6,
   "border_width_px": 8,
   "border_color": "#ffffff",
+  "silhouette_color": "#3a3f4b",
   "padding_px": 24,
   "category_colors": {
     "politics": "#4a6fd9",

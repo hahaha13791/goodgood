@@ -8,16 +8,23 @@ import threading
 
 import cv2
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageColor
 
-from image_pipeline.config import loadPipelineConfig
+from image_pipeline.config import loadPipelineConfig, loadStyle
 from image_pipeline.context import StageError
+from shared.schemas import FRAME_SIZE_PX
 
 logger = logging.getLogger(__name__)
 
 _sessionLock = threading.Lock()
 _session = None
 _hasLoggedMissingModel = False
+
+# 다듬기로 떼어 낸 부분 중 넓이가 다듬는 틀(원) 넓이의 이 배수 이하이고 몸통 한 곳에만 붙은 것을
+# 잔털로 보고 버린다. 그보다 크면 가는 팔처럼 길게 뻗은 부위라서 지킨다.
+SPUR_MAX_AREA_IN_KERNELS = 4
+# 다듬은 뒤 넓이가 이 비율보다 많이 줄면 다듬기 전 모양을 쓴다 (마지막 안전장치).
+MAX_SMOOTH_AREA_LOSS = 0.1
 
 
 def findModelFile() -> str | None:
@@ -162,6 +169,70 @@ def _runRembg(photo: Image.Image, session) -> Image.Image:
     return remove(photo, session=session, only_mask=True)
 
 
-def makeSilhouette(cutImage: Image.Image) -> Image.Image:
-    """인물(object_type=person)은 마스크 안을 단색으로 채워 얼굴 세부를 지운다."""
-    raise NotImplementedError  # TODO(#39): 인물 실루엣
+def makeSilhouette(cleanImage: Image.Image) -> Image.Image:
+    """인물(object_type=person)은 대상 안을 한 가지 색으로 채워 얼굴 세부를 지운다.
+
+    cleanCutout 결과(대상은 불투명, 나머지는 투명)를 받는다. 가장자리 잔털은 다듬는다.
+    색은 style.json의 silhouette_color. 색 설정이 잘못되면 StageError(internal).
+    결과의 투명한 곳은 cleanCutout처럼 (0, 0, 0, 0)이다.
+    """
+    colorText = loadStyle().get("silhouette_color", "")
+    try:
+        color = ImageColor.getrgb(colorText)[:3]
+    except (ValueError, TypeError) as error:
+        raise StageError("internal", f"실루엣 색 설정이 잘못됨: {colorText!r}") from error
+    mask = (np.asarray(cleanImage.convert("RGBA").getchannel("A")) >= 128).astype(np.uint8)
+    smoothPx = loadPipelineConfig()["silhouette_smooth_px"]
+    if smoothPx > 0:
+        # 설정값은 최종 프레임(256px) 기준이다. 그림 크기에 맞춰 바꿔야 작은 사진에서 팔이
+        # 통째로 지워지거나, 큰 사진에서 다듬는 효과가 사라지지 않는다.
+        radiusPx = max(1, round(smoothPx * max(cleanImage.size) / FRAME_SIZE_PX))
+        mask = _smoothMask(mask, radiusPx)
+    pixels = np.zeros((*mask.shape, 4), np.uint8)
+    pixels[mask == 1] = (*color, 255)
+    return Image.fromarray(pixels, "RGBA")
+
+
+def _smoothMask(mask: np.ndarray, radiusPx: int) -> np.ndarray:
+    """실루엣 가장자리를 다듬는다. 잔털과 떨어진 점은 지우고, 몸에 붙은 부위는 지킨다.
+
+    1) 열기(깎았다 다시 불리기)로 다듬는 크기보다 가는 부분을 떼어 낸다.
+    2) 남은 몸통은 살짝 흐렸다가 다시 잘라 윤곽을 매끈하게 한다.
+    3) 떼어 낸 부분 중 몸통 두 곳을 잇는 것(가는 목·손목)과 길게 뻗은 것(가는 팔)은
+       원래 모양 그대로 되돌린다. 짧은 돌기(잔털)와 떨어진 점만 버린다.
+    다 끝나고도 넓이가 MAX_SMOOTH_AREA_LOSS보다 많이 줄면 원래 마스크를 쓴다.
+    """
+    kernelSize = 2 * radiusPx + 1
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kernelSize, kernelSize))
+    opened = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+    blurred = cv2.GaussianBlur(opened.astype(np.float32), (0, 0), sigmaX=radiusPx)
+    smoothed = (blurred >= 0.5).astype(np.uint8)
+    maxSpurArea = kernelSize * kernelSize * SPUR_MAX_AREA_IN_KERNELS
+    smoothed |= _partsToKeep(mask, opened, maxSpurArea)
+    if smoothed.sum() < mask.sum() * (1 - MAX_SMOOTH_AREA_LOSS):
+        return mask
+    return smoothed
+
+
+def _partsToKeep(mask: np.ndarray, opened: np.ndarray, maxSpurArea: int) -> np.ndarray:
+    """열기로 떼어 낸 부분 중 지킬 것만 돌려준다: 몸통 두 곳 이상에 닿거나, 잔털보다 큰 것.
+
+    주의: 넓이만 보고 작은 조각을 버리면 가는 목이 끊겼을 때 작은 머리가 통째로 사라진다.
+    그래서 떼어 낸 부분이 몸통의 어디에 붙어 있었는지를 본다.
+    """
+    removed = (mask & (1 - opened)).astype(np.uint8)
+    _, pieceLabels = cv2.connectedComponents(opened, connectivity=8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(removed, connectivity=8)
+    keep = np.zeros_like(mask)
+    height, width = mask.shape
+    for label in range(1, count):
+        left, top, partWidth, partHeight, area = stats[label]
+        # 주의: 조각마다 그림 전체를 훑으면 잔털이 많은 사진에서 느리다. 조각 둘레만 본다.
+        x0, y0 = max(left - 1, 0), max(top - 1, 0)
+        x1, y1 = min(left + partWidth + 1, width), min(top + partHeight + 1, height)
+        part = (labels[y0:y1, x0:x1] == label).astype(np.uint8)
+        around = cv2.dilate(part, np.ones((3, 3), np.uint8))
+        touchedPieces = set(np.unique(pieceLabels[y0:y1, x0:x1][around == 1])) - {0}
+        if len(touchedPieces) >= 2 or area > maxSpurArea:
+            keep[y0:y1, x0:x1] |= part
+    return keep
