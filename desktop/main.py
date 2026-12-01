@@ -1,6 +1,8 @@
 """데스크톱 앱의 실행 진입점."""
 
+import argparse
 import sys
+from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 
@@ -13,7 +15,10 @@ from desktop.widgets.tray_menu import SystemTray
 
 def main() -> int:
     """메인 창, 트레이와 전역 단축키를 준비하고 Qt 이벤트 루프를 실행한다."""
-    app = QApplication(sys.argv)
+    parser = argparse.ArgumentParser(description="뉴스 시각화 데스크톱 앱")
+    parser.add_argument("--frames-dir", type=Path, help="실행 시 표시할 로컬 PNG 프레임 폴더")
+    args, qtArgs = parser.parse_known_args()
+    app = QApplication([sys.argv[0], *qtArgs])
     settings = loadSettings()
     window = MainWindow()
     tray = SystemTray(app, window)
@@ -24,6 +29,8 @@ def main() -> int:
     fullscreenMonitor.fullscreenChanged.connect(window.setFullscreen)
     window.show()
     fullscreenMonitor.start()
+    if args.frames_dir is not None and window.updateNewsFrames(args.frames_dir):
+        window.showOverlay()
     return app.exec()
 
 

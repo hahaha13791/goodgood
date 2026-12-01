@@ -1,16 +1,20 @@
 """데스크톱 앱의 기본 창."""
 
+import logging
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal, Slot
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import QApplication, QMainWindow
 
+from desktop.animations.frames import loadFrames
+from desktop.animations.presentation import OverlayPresentation
 from desktop.overlay_window import OverlayWindow
 from desktop.system.do_not_disturb import DoNotDisturbState
 
 WINDOW_TITLE = "뉴스 시각화"
 WINDOW_SIZE = (800, 600)
+logger = logging.getLogger(__name__)
 
 
 class MainWindow(QMainWindow):
@@ -28,10 +32,12 @@ class MainWindow(QMainWindow):
         self._overlayWindow = OverlayWindow()
         # 독립 창인 오버레이는 앱이 종료될 마지막 창을 결정하지 않는다.
         self._overlayWindow.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
+        self._presentation = OverlayPresentation(self._overlayWindow, self)
+        self._presentation.finished.connect(self.hideOverlay)
 
         app = QApplication.instance()
         assert app is not None
-        app.aboutToQuit.connect(self._overlayWindow.closeIfNeeded)
+        app.aboutToQuit.connect(self._closeOverlay)
 
     @property
     def overlayWindow(self) -> OverlayWindow:
@@ -48,7 +54,8 @@ class MainWindow(QMainWindow):
 
     def showOverlay(self) -> None:
         """전체화면 상태를 확인한 뒤 기존 오버레이를 표시한다."""
-        if self._dnd.canShowOverlay():
+        if self.canShowOverlay():
+            self._presentation.start()
             self._overlayWindow.show()
 
     def hideOverlay(self) -> None:
@@ -56,6 +63,7 @@ class MainWindow(QMainWindow):
         isRestoreCancelled = self._dnd.hasPendingRestore() and not self._overlayWindow.isVisible()
         self._dnd.cancelOverlayRestoration()
         self._overlayWindow.hide()
+        self._presentation.stop()
         if isRestoreCancelled:
             self.overlayControlsChanged.emit()
 
@@ -65,8 +73,12 @@ class MainWindow(QMainWindow):
         isVisible = self._dnd.setFullscreen(isActive, self._overlayWindow.isVisible())
         if isVisible is None:
             self.overlayControlsChanged.emit()
+        elif isVisible:
+            self._presentation.resume()
+            self._overlayWindow.show()
         else:
-            self._overlayWindow.setVisible(isVisible)
+            self._presentation.pause()
+            self._overlayWindow.hide()
 
     def toggleOverlay(self) -> None:
         """오버레이를 전환하거나 전체화면 중 자동 복구를 취소한다."""
@@ -92,6 +104,21 @@ class MainWindow(QMainWindow):
         if self.isNewsDisplayPaused():
             return False
         self._overlayWindow.setImage(imagePath)
+        self._presentation.useStaticImage()
+        return True
+
+    def updateNewsFrames(self, directory: str | Path) -> bool:
+        """유효한 프레임 세트를 적용하고 읽기 실패 시 기존 표시를 유지한다."""
+        if self.isNewsDisplayPaused():
+            return False
+        try:
+            frames = loadFrames(directory)
+        except (OSError, ValueError) as error:
+            logger.warning("오버레이 프레임 세트를 불러오지 못했습니다: %s", error)
+            return False
+        self._presentation.setFrames(frames)
+        if self._overlayWindow.isVisible():
+            self._presentation.start()
         return True
 
     def setCloseToTray(self, enabled: bool) -> None:
@@ -102,4 +129,10 @@ class MainWindow(QMainWindow):
         """메인 창을 숨기고 트레이가 꺼져 있으면 오버레이도 닫는다."""
         super().closeEvent(event)
         if event.isAccepted() and not self._closeToTray:
-            self._overlayWindow.closeIfNeeded()
+            self._closeOverlay()
+
+    @Slot()
+    def _closeOverlay(self) -> None:
+        self._dnd.cancelOverlayRestoration()
+        self._overlayWindow.closeIfNeeded()
+        self._presentation.stop()

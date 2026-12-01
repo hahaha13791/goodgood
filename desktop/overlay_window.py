@@ -61,8 +61,13 @@ class OverlayWindow(QWidget):
         if image.isNull():
             raise ValueError(f"손상되었거나 지원하지 않는 이미지입니다: {path}")
 
+        self.setFrame(image)
+
+    def setFrame(self, image: QImage) -> None:
+        """디코딩된 프레임을 같은 오버레이에 그린다."""
         self._image = image
-        self.resize(image.size())
+        if self.size() != image.size():
+            self.resize(image.size())
         self.update()
 
     def paintEvent(self, event: QPaintEvent) -> None:
