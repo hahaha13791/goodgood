@@ -11,6 +11,9 @@ from desktop.animations.frames import loadFrames
 from desktop.animations.presentation import OverlayPresentation
 from desktop.overlay_window import OverlayWindow
 from desktop.system.do_not_disturb import DoNotDisturbState
+from desktop.widgets.news_card import NewsCard
+from desktop.widgets.news_hover import NewsHover
+from shared.schemas import NextItem
 
 WINDOW_TITLE = "뉴스 시각화"
 WINDOW_SIZE = (800, 600)
@@ -35,6 +38,8 @@ class MainWindow(QMainWindow):
         self._overlayWindow.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
         self._presentation = OverlayPresentation(self._overlayWindow, self)
         self._presentation.finished.connect(self.hideOverlay)
+        self._newsCard = NewsCard()
+        self._newsHover = NewsHover(self._overlayWindow, self._newsCard, self)
 
         app = QApplication.instance()
         assert app is not None
@@ -44,6 +49,11 @@ class MainWindow(QMainWindow):
     def overlayWindow(self) -> OverlayWindow:
         """현재 관리 중인 오버레이를 반환한다."""
         return self._overlayWindow
+
+    @property
+    def newsCard(self) -> NewsCard:
+        """현재 오버레이에 연결된 뉴스 카드를 반환한다."""
+        return self._newsCard
 
     def canShowOverlay(self) -> bool:
         """트레이에서 오버레이 표시를 선택할 수 있는지 반환한다."""
@@ -123,9 +133,10 @@ class MainWindow(QMainWindow):
             return False
         self._overlayWindow.setImage(imagePath)
         self._presentation.useStaticImage()
+        self._newsHover.setArticle(None)
         return True
 
-    def updateNewsFrames(self, directory: str | Path) -> bool:
+    def updateNewsFrames(self, directory: str | Path, article: NextItem | None = None) -> bool:
         """유효한 프레임 세트를 적용하고 읽기 실패 시 기존 표시를 유지한다."""
         if self.isNewsDisplayPaused():
             return False
@@ -135,6 +146,8 @@ class MainWindow(QMainWindow):
             _LOGGER.warning("오버레이 프레임 세트를 불러오지 못했습니다: %s", error)
             return False
         self._presentation.setFrames(frames)
+        self._newsHover.clear()
+        self._newsHover.setArticle(article)
         if self._overlayWindow.isVisible():
             self._presentation.start()
         return True

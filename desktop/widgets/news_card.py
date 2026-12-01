@@ -4,19 +4,14 @@ from contextlib import suppress
 from datetime import datetime
 from html import escape
 
-from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QTextOption
+from PySide6.QtCore import QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPaintEvent, QTextOption
 from PySide6.QtWidgets import QPushButton, QTextBrowser, QVBoxLayout, QWidget
 
 from shared.schemas import NextItem
 
 _CARD_SIZE = (340, 190)
 _CARD_STYLE = """
-    QWidget#newsCard {
-        background: #f7faff;
-        border: 1px solid #b9cbe0;
-        border-radius: 12px;
-    }
     QTextBrowser { background: transparent; border: none; color: #182d45; }
     QPushButton {
         background: #254e7d;
@@ -51,8 +46,6 @@ class NewsCard(QWidget):
         )
         super().__init__(parent, flags)
         self.setWindowTitle("뉴스 카드")
-        self.setObjectName("newsCard")
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
@@ -82,6 +75,14 @@ class NewsCard(QWidget):
     def sizeHint(self) -> QSize:
         """기사 길이와 관계없이 작업 영역 안에 배치할 기본 크기를 반환한다."""
         return QSize(*_CARD_SIZE)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        """투명한 모서리를 유지하면서 기사 글자 뒤에 불투명한 배경을 그린다."""
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setBrush(QColor("#f7faff"))
+            painter.setPen(QColor("#b9cbe0"))
+            painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 12, 12)
 
     def setArticle(self, article: NextItem) -> None:
         """기사의 필드를 텍스트로 표시하고 빠진 언론사와 발행 시각을 생략한다."""

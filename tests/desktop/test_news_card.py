@@ -51,6 +51,7 @@ def test_news_card_displays_mock_article_without_activating(
     assert newsCard.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus
     assert newsCard.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
     assert not newsCard.testAttribute(Qt.WidgetAttribute.WA_QuitOnClose)
+    assert newsCard.grab().toImage().pixelColor(4, newsCard.height() // 2).alpha() == 255
     assert requested.count() == 0
     QTest.mouseClick(button, Qt.MouseButton.LeftButton)
     assert requested.count() == 1
