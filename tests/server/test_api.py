@@ -168,3 +168,37 @@ def test_feed_items_are_next_items(filled):
     assert len(items) == len(MOCK_ITEMS)
     for item in items:
         NextItem.model_validate(item)
+
+
+def viewRow(dbPath, articleId: str) -> dict:
+    connection = db.connect(dbPath)
+    row = connection.execute("SELECT * FROM article_views WHERE id = ?", (articleId,)).fetchone()
+    connection.close()
+    return dict(row)
+
+
+def test_resent_shown_is_not_counted_until_cooldown(filled, dbPath):
+    shown = {"id": FIRST_ID, "event": "shown"}
+    assert filled.post("/events", json=shown).status_code == 204
+    before = viewRow(dbPath, FIRST_ID)
+    assert filled.post("/events", json=shown).status_code == 204
+    assert viewRow(dbPath, FIRST_ID) == before
+
+    # 60분 넘게 지난 뒤 실제로 다시 띄운 것은 센다
+    longAgo = db.toDbTime(datetime.now(db.KST) - timedelta(minutes=61))
+    connection = db.connect(dbPath)
+    with connection:
+        connection.execute(
+            "UPDATE article_views SET last_shown_at = ? WHERE id = ?", (longAgo, FIRST_ID)
+        )
+    connection.close()
+    assert filled.post("/events", json=shown).status_code == 204
+    after = viewRow(dbPath, FIRST_ID)
+    assert after["shown_count"] == 2
+    assert after["last_shown_at"] > longAgo
+
+
+def test_shown_after_opened_only_is_counted(filled, dbPath):
+    filled.post("/events", json={"id": FIRST_ID, "event": "opened"})
+    filled.post("/events", json={"id": FIRST_ID, "event": "shown"})
+    assert viewRow(dbPath, FIRST_ID)["shown_count"] == 1

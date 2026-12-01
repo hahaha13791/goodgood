@@ -13,7 +13,7 @@
 import logging
 import sqlite3
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated
 from urllib.parse import urlsplit
 
@@ -21,6 +21,7 @@ from fastapi import Depends, FastAPI, HTTPException, Response
 from fastapi.responses import FileResponse
 
 from server import db
+from server.config import SHOWN_COOLDOWN_MIN
 from server.selector import pickNext, toNextItem
 from shared.config import FRAMES_DIR, SERVER_URL
 from shared.schemas import EventIn, Health, NextItem
@@ -30,10 +31,13 @@ logger = logging.getLogger(__name__)
 app = FastAPI(title="B 서버")
 
 # 모르는 id는 SELECT가 빈 결과라 아무것도 넣지 않는다(/events는 모르는 id를 무시하는 약속).
+# 쿨다운 안에 다시 온 shown은 앱의 재전송이라 세지 않는다. 쿨다운 뒤에야 /next가 다시 내보내므로
+# 그때 오는 shown만 실제로 다시 띄운 것이다.
 SHOWN_SQL = """
 INSERT INTO article_views (id, shown_count, last_shown_at)
 SELECT id, 1, :now FROM articles WHERE id = :id
 ON CONFLICT (id) DO UPDATE SET shown_count = shown_count + 1, last_shown_at = excluded.last_shown_at
+WHERE article_views.last_shown_at IS NULL OR article_views.last_shown_at <= :cooldown_until
 """
 # 처음 연 시각만 남긴다. 다시 열어도 바꾸지 않는다.
 OPENED_SQL = """
@@ -76,8 +80,14 @@ def getFrame(subPath: str) -> FileResponse:
 def postEvent(event: EventIn, connection: Connection) -> Response:
     """앱이 기사를 띄웠거나(shown) 열었음(opened)을 기록한다. 깨진 본문은 FastAPI가 422로 막는다."""
     sql = SHOWN_SQL if event.event == "shown" else OPENED_SQL
+    now = datetime.now(db.KST)
+    params = {
+        "id": event.id,
+        "now": db.toDbTime(now),
+        "cooldown_until": db.toDbTime(now - timedelta(minutes=SHOWN_COOLDOWN_MIN)),
+    }
     with connection:
-        connection.execute(sql, {"id": event.id, "now": db.toDbTime(datetime.now(db.KST))})
+        connection.execute(sql, params)
     logger.info("이벤트 %s %s", event.event, event.id)
     return Response(status_code=204)
 
