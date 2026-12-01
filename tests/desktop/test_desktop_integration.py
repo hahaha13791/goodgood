@@ -447,7 +447,7 @@ def test_desktop_keeps_tray_controls_and_cleans_up_after_hotkey_registration_fai
 def test_fullscreen_hides_and_restores_existing_overlay(
     runDesktop: Callable[[DesktopFlow, int], None], tmp_path: Path
 ) -> None:
-    """트레이와 단축키 표시를 막고 동일한 이미지가 있는 창을 한 번만 복구한다."""
+    """전체화면 중 표시 요청을 막고 동일한 이미지가 있는 창을 한 번만 복구한다."""
     imagePath = tmp_path / "fullscreen-frame.png"
     frame = _writeFrame(imagePath, Qt.GlobalColor.red)
 
@@ -467,8 +467,8 @@ def test_fullscreen_hides_and_restores_existing_overlay(
         assert not desktop.action("오버레이 표시").isEnabled()
         desktop.action("오버레이 표시").trigger()
         window.showOverlay()
-        desktop.pressHotkey()
         assert not overlay.isVisible()
+        assert desktop.action("오버레이 숨기기").isEnabled()
 
         timer = desktop.fullscreenMonitor.findChild(QTimer)
         assert timer is not None
@@ -493,11 +493,13 @@ def test_fullscreen_hides_and_restores_existing_overlay(
     runDesktop(flow, 0)
 
 
-@pytest.mark.parametrize("hideReason", ("before-entry", "during-fullscreen", "paused"))
+@pytest.mark.parametrize(
+    "hideReason", ("before-entry", "tray-during-fullscreen", "hotkey-during-fullscreen")
+)
 def test_fullscreen_exit_respects_overlay_intent(
     runDesktop: Callable[[DesktopFlow, int], None], hideReason: str
 ) -> None:
-    """직접 숨겼거나 수동 일시정지한 오버레이는 전체화면이 끝나도 숨겨 둔다."""
+    """직접 숨긴 오버레이는 전체화면이 끝나도 숨겨 둔다."""
 
     def flow(desktop: RunningDesktop) -> Iterator[None]:
         window = desktop.window
@@ -511,24 +513,59 @@ def test_fullscreen_exit_respects_overlay_intent(
         desktop.setFullscreen(True)
         assert not overlay.isVisible()
         assert not desktop.action("오버레이 표시").isEnabled()
-        if hideReason == "during-fullscreen":
-            assert desktop.action("오버레이 숨기기").isEnabled()
-            desktop.action("오버레이 숨기기").trigger()
-            assert not desktop.action("오버레이 숨기기").isEnabled()
-        elif hideReason == "paused":
-            desktop.action("뉴스 표시 일시정지").trigger()
-            assert window.isNewsDisplayPaused()
-        desktop.pressHotkey()
+        hideAction = desktop.action("오버레이 숨기기")
+        if hideReason == "tray-during-fullscreen":
+            assert hideAction.isEnabled()
+            hideAction.trigger()
+            assert not hideAction.isEnabled()
+        elif hideReason == "hotkey-during-fullscreen":
+            assert hideAction.isEnabled()
+            desktop.pressHotkey()
+            assert not hideAction.isEnabled()
+            desktop.pressHotkey()
+            assert not overlay.isVisible()
+        else:
+            desktop.pressHotkey()
+            assert not overlay.isVisible()
         yield
 
         desktop.setFullscreen(False)
         assert not overlay.isVisible()
-        if hideReason == "paused":
-            desktop.action("뉴스 표시 재개").trigger()
-            assert not overlay.isVisible()
         assert desktop.action("오버레이 표시").isEnabled()
         desktop.pressHotkey()
         assert overlay.isVisible()
+
+    runDesktop(flow, 0)
+
+
+def test_fullscreen_exit_restores_the_existing_image_while_news_is_paused(
+    runDesktop: Callable[[DesktopFlow, int], None], tmp_path: Path
+) -> None:
+    """뉴스 갱신만 멈춘 상태로 같은 오버레이와 이미지를 자동 복구한다."""
+    imagePath = tmp_path / "paused-frame.png"
+    nextPath = tmp_path / "next-frame.png"
+    frame = _writeFrame(imagePath, Qt.GlobalColor.red)
+    _writeFrame(nextPath, Qt.GlobalColor.blue)
+
+    def flow(desktop: RunningDesktop) -> Iterator[None]:
+        window = desktop.window
+        overlay = window.overlayWindow
+        assert window.updateNewsImage(imagePath)
+        desktop.action("오버레이 표시").trigger()
+        desktop.action("뉴스 표시 일시정지").trigger()
+        assert overlay.isVisible() and window.isNewsDisplayPaused()
+        _assertFrame(overlay, frame)
+
+        desktop.setFullscreen(True)
+        assert not overlay.isVisible()
+        assert not window.updateNewsImage(nextPath)
+        yield
+
+        desktop.setFullscreen(False)
+        assert overlay.isVisible() and window.overlayWindow is overlay
+        assert window.isNewsDisplayPaused()
+        assert not window.updateNewsImage(nextPath)
+        _assertFrame(overlay, frame)
 
     runDesktop(flow, 0)
 

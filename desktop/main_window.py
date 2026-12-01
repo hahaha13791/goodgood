@@ -7,7 +7,7 @@ from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import QApplication, QMainWindow
 
 from desktop.overlay_window import OverlayWindow
-from desktop.system.dnd import DoNotDisturbState
+from desktop.system.do_not_disturb import DoNotDisturbState
 
 WINDOW_TITLE = "뉴스 시각화"
 WINDOW_SIZE = (800, 600)
@@ -53,27 +53,24 @@ class MainWindow(QMainWindow):
 
     def hideOverlay(self) -> None:
         """오버레이를 숨기고 예정된 자동 복구를 취소한다."""
-        notify = self._dnd.hasPendingRestore() and not self._overlayWindow.isVisible()
+        shouldNotify = self._dnd.hasPendingRestore() and not self._overlayWindow.isVisible()
         self._dnd.cancelOverlayRestoration()
         self._overlayWindow.hide()
-        if notify:
+        if shouldNotify:
             self.overlayControlsChanged.emit()
 
     @Slot(bool)
-    def setFullscreen(self, active: bool) -> None:
+    def setFullscreen(self, isActive: bool) -> None:
         """전체화면 진입·해제에 맞춰 기존 오버레이를 숨기거나 복구한다."""
-        if self._dnd.isFullscreen() == active:
-            return
-
-        visible = self._dnd.setFullscreen(active, self._overlayWindow.isVisible())
-        if visible is None:
+        isVisible = self._dnd.setFullscreen(isActive, self._overlayWindow.isVisible())
+        if isVisible is None:
             self.overlayControlsChanged.emit()
         else:
-            self._overlayWindow.setVisible(visible)
+            self._overlayWindow.setVisible(isVisible)
 
     def toggleOverlay(self) -> None:
-        """기존 오버레이의 실제 표시 상태를 전환한다."""
-        if self._overlayWindow.isVisible():
+        """오버레이를 전환하거나 전체화면 중 자동 복구를 취소한다."""
+        if self.canHideOverlay():
             self.hideOverlay()
         else:
             self.showOverlay()
