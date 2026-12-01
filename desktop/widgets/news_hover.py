@@ -1,7 +1,7 @@
 """오버레이 호버로 뉴스 카드를 표시하고 두 창 사이 이동을 이어 준다."""
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, QTimer, Signal, Slot
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QEnterEvent, QGuiApplication, QMouseEvent
 
 from desktop.overlay_window import OverlayWindow
 from desktop.widgets.news_card import NewsCard
@@ -52,10 +52,12 @@ class NewsHover(QObject):
         self._card = card
         self._hasArticle = False
         self._isHovering = False
+        self._pointerEntryPosition: QPoint | None = None
         self._leaveTimer = QTimer(self)
         self._leaveTimer.setSingleShot(True)
         self._leaveTimer.setInterval(_POINTER_CROSSING_MS)
         self._leaveTimer.timeout.connect(self.clear)
+        self._overlay.setMouseTracking(True)
         self._overlay.installEventFilter(self)
         self._card.installEventFilter(self)
 
@@ -73,21 +75,34 @@ class NewsHover(QObject):
     def clear(self) -> None:
         """호버와 카드 표시를 끝내고 현재 기사는 다음 표시에 보존한다."""
         self._leaveTimer.stop()
+        self._pointerEntryPosition = None
         if self._isHovering:
             self._isHovering = False
             self._card.hide()
             self.hoverChanged.emit(False)
+
+    def close(self) -> None:
+        """창을 닫기 전에 두 이벤트 필터와 카드 표시 상태를 정리한다."""
+        self._overlay.removeEventFilter(self)
+        self._card.removeEventFilter(self)
+        self.clear()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         """호버 전환만 기록하고 두 창의 기본 포인터 처리는 유지한다."""
         eventType = event.type()
         if eventType == QEvent.Type.Enter:
             self._leaveTimer.stop()
-            if watched is self._overlay and self._hasArticle and self._overlay.isVisible():
-                self._showCard()
-        elif eventType == QEvent.Type.Leave and self._isHovering:
-            # 두 창 사이의 여백을 지나는 동안 카드의 버튼에 닿을 시간을 준다.
-            self._leaveTimer.start()
+            if watched is self._overlay and isinstance(event, QEnterEvent):
+                self._pointerEntryPosition = event.globalPosition().toPoint()
+        elif eventType == QEvent.Type.Leave:
+            if watched is self._overlay:
+                self._pointerEntryPosition = None
+            if self._isHovering:
+                # 두 창 사이의 여백을 지나는 동안 카드의 버튼에 닿을 시간을 준다.
+                self._leaveTimer.start()
+        elif watched is self._overlay and eventType == QEvent.Type.MouseMove:
+            if isinstance(event, QMouseEvent):
+                self._trackPointerMove(event)
         elif watched is self._overlay and eventType in (QEvent.Type.Hide, QEvent.Type.Close):
             self.clear()
         elif (
@@ -101,6 +116,16 @@ class NewsHover(QObject):
         ):
             self._positionCard()
         return super().eventFilter(watched, event)
+
+    def _trackPointerMove(self, event: QMouseEvent) -> None:
+        """정지한 커서 밑으로 창이 지나갈 때 발생하는 가짜 호버를 무시한다."""
+        if self._isHovering or not self._hasArticle or not self._overlay.isVisible():
+            return
+        position = event.globalPosition().toPoint()
+        if self._pointerEntryPosition is None:
+            self._pointerEntryPosition = position
+        elif position != self._pointerEntryPosition:
+            self._showCard()
 
     def _showCard(self) -> None:
         """이미지 옆에 새 카드를 표시하고 한 번만 호버 시작을 알린다."""

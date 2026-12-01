@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import pytest
 from PySide6.QtGui import QDesktopServices
 
-from desktop.system.article_links import openArticle
+from desktop.widgets.news_card import openArticle
 
 
 @pytest.mark.parametrize(

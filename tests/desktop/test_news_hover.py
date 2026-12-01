@@ -1,11 +1,12 @@
 """뉴스 카드의 배치와 이미지·카드 사이 포인터 전환을 검증한다."""
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QSize, QTimer
-from PySide6.QtGui import QEnterEvent
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QSize, Qt, QTimer
+from PySide6.QtGui import QEnterEvent, QMouseEvent
 from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QApplication, QPushButton
 
@@ -49,7 +50,9 @@ def _sendEnter(widget: OverlayWindow | NewsCard) -> None:
     QApplication.sendEvent(widget, QEnterEvent(point, point, QPointF(widget.pos()) + point))
 
 
-def test_card_stays_clickable_between_windows_and_closes_after_exit(qtApp: QApplication) -> None:
+def test_card_stays_clickable_between_windows_and_closes_after_exit(
+    qtApp: QApplication, hoverOverlay: Callable[[OverlayWindow], None]
+) -> None:
     """이미지에서 카드로 이동하는 중 유지하고 두 영역을 벗어나면 닫는다."""
     overlay = OverlayWindow()
     overlay.setGeometry(60, 60, 90, 80)
@@ -65,7 +68,7 @@ def test_card_stays_clickable_between_windows_and_closes_after_exit(qtApp: QAppl
 
     try:
         overlay.show()
-        _sendEnter(overlay)
+        hoverOverlay(overlay)
         assert card.isVisible()
         assert hover.count() == 1 and hover.at(0) == [True]
 
@@ -83,11 +86,14 @@ def test_card_stays_clickable_between_windows_and_closes_after_exit(qtApp: QAppl
         assert not card.isVisible()
         assert hover.count() == 2 and hover.at(1) == [False]
     finally:
+        controller.close()
         overlay.close()
         card.close()
 
 
-def test_hiding_overlay_cancels_card_and_pending_close(qtApp: QApplication) -> None:
+def test_hiding_overlay_cancels_card_and_pending_close(
+    qtApp: QApplication, hoverOverlay: Callable[[OverlayWindow], None]
+) -> None:
     """전체화면 등으로 오버레이를 숨기면 호버와 닫기 예약을 동시에 정리한다."""
     overlay = OverlayWindow()
     overlay.setGeometry(60, 60, 90, 80)
@@ -100,11 +106,11 @@ def test_hiding_overlay_cancels_card_and_pending_close(qtApp: QApplication) -> N
 
     try:
         overlay.show()
-        _sendEnter(overlay)
+        hoverOverlay(overlay)
         assert not card.isVisible()
 
         controller.setArticle(article)
-        _sendEnter(overlay)
+        hoverOverlay(overlay)
         assert card.isVisible()
         QApplication.sendEvent(overlay, QEvent(QEvent.Type.Leave))
         assert timer.isActive()
@@ -114,12 +120,80 @@ def test_hiding_overlay_cancels_card_and_pending_close(qtApp: QApplication) -> N
         assert hover.count() == 2 and hover.at(1) == [False]
 
         overlay.show()
-        _sendEnter(overlay)
+        hoverOverlay(overlay)
         assert card.isVisible()
         controller.setArticle(None)
         assert not card.isVisible()
-        _sendEnter(overlay)
+        hoverOverlay(overlay)
         assert not card.isVisible() and hover.count() == 4
     finally:
+        controller.close()
+        overlay.close()
+        card.close()
+
+
+def test_moving_overlay_under_stationary_pointer_does_not_open_card(
+    qtApp: QApplication, hoverOverlay: Callable[[OverlayWindow], None]
+) -> None:
+    """창이 움직여 로컬 좌표만 바뀌는 이벤트를 실제 포인터 이동과 구분한다."""
+    overlay = OverlayWindow()
+    overlay.setGeometry(60, 60, 90, 80)
+    card = NewsCard()
+    controller = NewsHover(overlay, card, QObject(overlay))
+    controller.setArticle(
+        NextItem.model_validate(json.loads(MOCK_NEWS.read_text(encoding="utf-8"))[0])
+    )
+    try:
+        overlay.show()
+        assert overlay.hasMouseTracking()
+        _sendEnter(overlay)
+        assert card.isHidden()
+
+        QApplication.sendEvent(
+            overlay,
+            QMouseEvent(
+                QEvent.Type.MouseMove,
+                QPointF(19, 20),
+                QPointF(overlay.pos()) + QPointF(20, 20),
+                Qt.MouseButton.NoButton,
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+            ),
+        )
+        assert card.isHidden()
+        hoverOverlay(overlay)
+        assert card.isVisible()
+    finally:
+        controller.close()
+        overlay.close()
+        card.close()
+
+
+def test_closing_hover_removes_both_event_filters(qtApp: QApplication) -> None:
+    """정리를 반복해도 두 창에서 종료한 컨트롤러로 이벤트가 전달되지 않는다."""
+
+    class ObservedNewsHover(NewsHover):
+        dispatchedEvents = 0
+
+        def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+            """두 창에서 필터로 전달되는 이벤트를 센다."""
+            self.dispatchedEvents += 1
+            return super().eventFilter(watched, event)
+
+    overlay = OverlayWindow()
+    card = NewsCard()
+    controller = ObservedNewsHover(overlay, card, QObject(overlay))
+    try:
+        _sendEnter(overlay)
+        _sendEnter(card)
+        assert controller.dispatchedEvents >= 2
+        controller.close()
+        controller.close()
+        dispatchedEvents = controller.dispatchedEvents
+        _sendEnter(overlay)
+        _sendEnter(card)
+        assert controller.dispatchedEvents == dispatchedEvents
+    finally:
+        controller.close()
         overlay.close()
         card.close()

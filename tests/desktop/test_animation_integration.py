@@ -95,8 +95,10 @@ def test_bad_frame_update_keeps_playing_and_static_image_replaces_it(
     assert not player.isPlaying() and overlay.windowOpacity() == 1.0
 
 
-@pytest.mark.parametrize("cancelled", (False, True))
-def test_initial_demo_waits_for_fullscreen_to_end(mainWindow: MainWindow, cancelled: bool) -> None:
+@pytest.mark.parametrize("isCancelled", (False, True))
+def test_initial_demo_waits_for_fullscreen_to_end(
+    mainWindow: MainWindow, isCancelled: bool
+) -> None:
     """시작 시 전체화면이면 목업을 예약하고 수동 숨김은 예약을 취소한다."""
     overlay = mainWindow.overlayWindow
     changes = QSignalSpy(overlay.visibilityChanged)
@@ -104,14 +106,14 @@ def test_initial_demo_waits_for_fullscreen_to_end(mainWindow: MainWindow, cancel
     assert mainWindow.updateNewsFrames(MOCK_FRAMES)
     mainWindow.showInitialOverlay()
     assert overlay.isHidden() and mainWindow.canHideOverlay()
-    if cancelled:
+    if isCancelled:
         mainWindow.toggleOverlay()
         assert not mainWindow.canHideOverlay()
 
     mainWindow.setFullscreen(False)
     mainWindow.setFullscreen(False)
-    assert overlay.isVisible() is not cancelled
-    assert changes.count() == int(not cancelled)
+    assert overlay.isVisible() is not isCancelled
+    assert changes.count() == int(not isCancelled)
 
 
 def test_fullscreen_freezes_and_restores_the_same_animation(mainWindow: MainWindow) -> None:

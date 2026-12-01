@@ -1,34 +1,45 @@
-"""이미 수신한 기사 내용과 원문 열기 버튼을 뉴스 카드에 표시한다."""
+"""받은 기사를 뉴스 카드에 표시하고 원문을 기본 브라우저로 연다."""
 
 from contextlib import suppress
 from datetime import datetime
 from html import escape
 
-from PySide6.QtCore import QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPaintEvent, QTextOption
+from PySide6.QtCore import QRectF, QSize, Qt, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPaintEvent, QTextOption
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QTextBrowser, QVBoxLayout, QWidget
 
 from shared.schemas import NextItem
 
 _CARD_SIZE = (340, 190)
-_CARD_STYLE = """
-    QTextBrowser { background: transparent; border: none; color: #182d45; }
-    QLabel { color: #8f2731; }
-    QPushButton {
+_CARD_MARGINS = (14, 13, 14, 12)
+_CARD_SPACING = 9
+_CARD_RADIUS = 12
+_CARD_BORDER_INSET = 0.5
+_OPEN_BUTTON_RADIUS = 6
+_OPEN_BUTTON_VERTICAL_PADDING = 6
+_OPEN_BUTTON_HORIZONTAL_PADDING = 13
+_ARTICLE_DOCUMENT_MARGIN = 0
+_TITLE_BOTTOM_MARGIN = 6
+_METADATA_BOTTOM_MARGIN = 8
+
+_CARD_STYLE = f"""
+    QTextBrowser {{ background: transparent; border: none; color: #182d45; }}
+    QLabel {{ color: #8f2731; }}
+    QPushButton {{
         background: #254e7d;
         border: none;
-        border-radius: 6px;
+        border-radius: {_OPEN_BUTTON_RADIUS}px;
         color: white;
         font-weight: bold;
-        padding: 6px 13px;
-    }
-    QPushButton:hover { background: #1a3b61; }
-    QPushButton:pressed { background: #142e4e; }
+        padding: {_OPEN_BUTTON_VERTICAL_PADDING}px {_OPEN_BUTTON_HORIZONTAL_PADDING}px;
+    }}
+    QPushButton:hover {{ background: #1a3b61; }}
+    QPushButton:pressed {{ background: #142e4e; }}
 """
-_ARTICLE_STYLE = """
-    h1 { font-size: 16pt; font-weight: bold; margin: 0 0 6px; }
-    p { font-size: 10pt; margin: 0; }
-    p.meta { color: #47627d; margin-bottom: 8px; }
+_ARTICLE_STYLE = f"""
+    h1 {{ font-size: 16pt; font-weight: bold; margin: 0 0 {_TITLE_BOTTOM_MARGIN}px; }}
+    p {{ font-size: 10pt; margin: 0; }}
+    p.meta {{ color: #47627d; margin-bottom: {_METADATA_BOTTOM_MARGIN}px; }}
 """
 
 
@@ -59,7 +70,7 @@ class NewsCard(QWidget):
         self._articleText.setOpenLinks(False)
         self._articleText.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
         self._articleText.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._articleText.document().setDocumentMargin(0)
+        self._articleText.document().setDocumentMargin(_ARTICLE_DOCUMENT_MARGIN)
         self._articleText.document().setDefaultStyleSheet(_ARTICLE_STYLE)
 
         openButton = QPushButton("원문 열기", self)
@@ -75,8 +86,8 @@ class NewsCard(QWidget):
         actions.addWidget(openButton)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 13, 14, 12)
-        layout.setSpacing(9)
+        layout.setContentsMargins(*_CARD_MARGINS)
+        layout.setSpacing(_CARD_SPACING)
         layout.addWidget(self._articleText, 1)
         layout.addLayout(actions)
 
@@ -90,7 +101,9 @@ class NewsCard(QWidget):
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setBrush(QColor("#f7faff"))
             painter.setPen(QColor("#b9cbe0"))
-            painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 12, 12)
+            inset = _CARD_BORDER_INSET
+            cardRect = QRectF(self.rect()).adjusted(inset, inset, -inset, -inset)
+            painter.drawRoundedRect(cardRect, _CARD_RADIUS, _CARD_RADIUS)
 
     def setArticle(self, article: NextItem) -> None:
         """기사의 필드를 텍스트로 표시하고 빠진 언론사와 발행 시각을 생략한다."""
@@ -120,3 +133,21 @@ class NewsCard(QWidget):
     def setOpenError(self, hasError: bool) -> None:
         """브라우저로 기사 원문을 열지 못했을 때만 안내를 표시한다."""
         self._openError.setVisible(hasError)
+
+
+def openArticle(url: str) -> bool:
+    """올바른 HTTP(S) 기사 주소를 열고 운영체제가 요청을 수락했는지 반환한다."""
+    # Qt가 문자열 앞의 BOM을 조용히 제거하므로 원본 주소를 먼저 검사한다.
+    if "\ufeff" in url:
+        return False
+
+    articleUrl = QUrl(url, QUrl.ParsingMode.StrictMode)
+    if not articleUrl.isValid() or articleUrl.scheme() not in ("http", "https"):
+        return False
+    if not articleUrl.host():
+        return False
+
+    try:
+        return QDesktopServices.openUrl(articleUrl)
+    except RuntimeError:
+        return False
