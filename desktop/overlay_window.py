@@ -70,6 +70,11 @@ class OverlayWindow(QWidget):
             self.resize(image.size())
         self.update()
 
+    def clearFrame(self) -> None:
+        """다음 표시가 준비될 때까지 이전 뉴스 이미지를 지운다."""
+        self._image = QImage()
+        self.update()
+
     def paintEvent(self, event: QPaintEvent) -> None:
         """현재 이미지를 오버레이에 그린다."""
         if self._image.isNull():

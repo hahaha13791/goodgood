@@ -27,6 +27,7 @@ class MainWindow(QMainWindow):
     """뉴스 시각화 앱의 메인 창."""
 
     overlayControlsChanged = Signal()
+    newsDisplayEnded = Signal(object, bool)
 
     def __init__(
         self,
@@ -50,8 +51,9 @@ class MainWindow(QMainWindow):
         # 독립 창인 오버레이는 앱이 종료될 마지막 창을 결정하지 않는다.
         self._overlayWindow.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
         self._presentation = OverlayPresentation(self._overlayWindow, self)
-        self._presentation.finished.connect(self.hideOverlay)
+        self._presentation.finished.connect(self._finishNewsDisplay)
         self._article: NextItem | None = None
+        self._scheduledArticle: NextItem | None = None
         self._newsCard = NewsCard()
         self._newsCard.openRequested.connect(self._openCurrentArticle)
         self._newsHover = NewsHover(self._overlayWindow, self._newsCard, self)
@@ -109,6 +111,14 @@ class MainWindow(QMainWindow):
             or self._hasPendingInitialOverlay
         )
 
+    def canRequestNews(self) -> bool:
+        """현재 설정과 방해 금지 상태에서 새 기사를 요청할 수 있는지 반환한다."""
+        return (
+            self._appSettings.display_enabled
+            and not self._dnd.isFullscreen()
+            and not self.isNewsDisplayPaused()
+        )
+
     def showInitialOverlay(self) -> None:
         """개발용 첫 표시를 요청하고 전체화면이면 해제까지 기다린다."""
         if not self._appSettings.display_enabled:
@@ -128,11 +138,26 @@ class MainWindow(QMainWindow):
 
     def hideOverlay(self) -> None:
         """오버레이를 숨기고 예정된 자동 복구를 취소한다."""
+        self._endOverlay(isComplete=False)
+
+    @Slot()
+    def _finishNewsDisplay(self) -> None:
+        """노출 시간이 끝난 경우에만 정상 종료로 처리한다."""
+        self._endOverlay(isComplete=True)
+
+    def _endOverlay(self, *, isComplete: bool) -> None:
+        article, self._scheduledArticle = self._scheduledArticle, None
         isRestoreCancelled = self.canHideOverlay() and not self._overlayWindow.isVisible()
         self._hasPendingInitialOverlay = False
         self._dnd.cancelOverlayRestoration()
         self._overlayWindow.hide()
         self._presentation.stop()
+        if article is not None:
+            self._presentation.useStaticImage()
+            self._overlayWindow.clearFrame()
+            self._article = None
+            self._newsHover.setArticle(None)
+            self.newsDisplayEnded.emit(article, isComplete)
         if isRestoreCancelled:
             self.overlayControlsChanged.emit()
 
@@ -142,15 +167,13 @@ class MainWindow(QMainWindow):
         isVisible = self._dnd.setFullscreen(isActive, self._overlayWindow.isVisible())
         if not isActive and self._hasPendingInitialOverlay:
             self.showOverlay()
-            return
-        if isVisible is None:
-            self.overlayControlsChanged.emit()
-        elif isVisible:
+        elif isVisible is True:
             self._presentation.resume()
             self._overlayWindow.show()
-        else:
+        elif isVisible is False:
             self._presentation.pause()
             self._overlayWindow.hide()
+        self.overlayControlsChanged.emit()
 
     def toggleOverlay(self) -> None:
         """오버레이를 전환하거나 전체화면 중 자동 복구를 취소한다."""
@@ -166,10 +189,12 @@ class MainWindow(QMainWindow):
     def pauseNewsDisplay(self) -> None:
         """현재 오버레이를 유지한 채 새로운 뉴스 이미지 갱신을 막는다."""
         self._dnd.setNewsDisplayPaused(True)
+        self.overlayControlsChanged.emit()
 
     def resumeNewsDisplay(self) -> None:
         """이후에 들어오는 뉴스 이미지 갱신을 허용한다."""
         self._dnd.setNewsDisplayPaused(False)
+        self.overlayControlsChanged.emit()
 
     def updateNewsImage(self, imagePath: str | Path) -> bool:
         """GUI 스레드에서 이미지를 적용하면 True, 일시정지 중이면 False를 반환한다."""
@@ -200,8 +225,9 @@ class MainWindow(QMainWindow):
 
     def showNewsArticle(self, directory: Path, article: NextItem) -> bool:
         """준비된 로컬 프레임과 처음 받은 기사 정보를 함께 표시한다."""
-        if self._dnd.isFullscreen() or not self.updateNewsFrames(directory, article):
+        if not self.canRequestNews() or not self.updateNewsFrames(directory, article):
             return False
+        self._scheduledArticle = article
         self.showOverlay()
         return self._overlayWindow.isVisible()
 
@@ -267,6 +293,8 @@ class MainWindow(QMainWindow):
     @Slot()
     def _closeOverlay(self) -> None:
         """종료 시 표시 예약과 오버레이 리소스를 정리한다."""
+        if self._scheduledArticle is not None:
+            self.hideOverlay()
         self._hasPendingInitialOverlay = False
         self._dnd.cancelOverlayRestoration()
         self._presentation.stop()
