@@ -165,15 +165,22 @@ def test_nothing_to_generate(connection, monkeypatch):
     assert image_jobs.generateNext(connection, NOW) is None
 
 
-def test_palette_png_with_transparency_is_ready(connection, framesDir, monkeypatch):
-    """팔레트 PNG도 투명색 정보가 있으면 A가 알파 채널로 읽는다."""
+@pytest.mark.parametrize(
+    ("transparency", "expected"),
+    [(0, "ready"), (bytes([0, 255]), "ready"), (bytes([255, 255]), "analyzed")],
+    ids=["index", "partly_transparent", "all_opaque"],
+)
+def test_palette_png_needs_real_transparency(
+    connection, framesDir, monkeypatch, transparency, expected
+):
+    """팔레트 PNG는 투명도 표에 255가 아닌 값이 있어야 A가 알파 채널로 읽는다."""
 
     def paletteGenerate(pipelineInput: PipelineInput) -> FrameMeta:
         folder = framesDir / pipelineInput.id
         folder.mkdir(parents=True, exist_ok=True)
         for i in range(6):
             Image.new("P", (FRAME_SIZE_PX, FRAME_SIZE_PX)).save(
-                folder / f"frame_{i:02d}.png", transparency=0
+                folder / f"frame_{i:02d}.png", transparency=transparency
             )
         return FrameMeta(
             id=pipelineInput.id,
@@ -183,4 +190,5 @@ def test_palette_png_with_transparency_is_ready(connection, framesDir, monkeypat
 
     monkeypatch.setattr(image_jobs, "generate", paletteGenerate)
     image_jobs.generateNext(connection, NOW)
-    assert article(connection)["status"] == "ready"
+    assert article(connection)["status"] == expected
+    assert (pickNext(connection, NOW) is not None) == (expected == "ready")

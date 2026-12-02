@@ -61,8 +61,12 @@ def isPlayableFrame(path: Path) -> bool:
     try:
         with Image.open(path) as image:
             image.verify()  # 잘린 파일·깨진 데이터를 여기서 걸러낸다
-            # A 앱은 알파 채널이 없으면 재생을 거절한다. 팔레트 PNG는 투명색 정보가 있으면 된다.
-            hasAlpha = image.mode in ("RGBA", "LA", "PA") or "transparency" in image.info
+            # A 앱(Qt)은 알파 채널이 없으면 재생을 거절한다. 투명색 정보(tRNS)가 있으면 알파로 본다.
+            transparency = image.info.get("transparency")
+            if isinstance(transparency, bytes) and min(transparency, default=255) == 255:
+                # 주의: 팔레트 투명도 표가 모두 255면 모든 색이 불투명해서 Qt가 알파 없음으로 본다.
+                transparency = None
+            hasAlpha = image.mode in ("RGBA", "LA", "PA") or transparency is not None
             isSquare = image.size == (FRAME_SIZE_PX, FRAME_SIZE_PX)
             return image.format == "PNG" and isSquare and hasAlpha
     except Exception:
