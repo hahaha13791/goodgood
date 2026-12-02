@@ -77,7 +77,7 @@ def test_no_key_skips_call(monkeypatch):
     monkeypatch.delenv("AI_API_KEY")
     results = ai.analyzeArticles([article(0)])
     assert requests == []
-    assert results == {article(0)["id"]: ai.defaultResult()}
+    assert results == {}
 
 
 @pytest.mark.parametrize(
@@ -91,9 +91,9 @@ def test_no_key_skips_call(monkeypatch):
         lambda r: reply([answer(0, category="weather")]),
     ],
 )
-def test_failed_batch_is_retried_once_then_defaults(monkeypatch, handler):
+def test_failed_batch_is_retried_once_then_left_out(monkeypatch, handler):
     requests = useAi(monkeypatch, handler)
-    assert ai.analyzeArticles([article(0)]) == {article(0)["id"]: ai.defaultResult()}
+    assert ai.analyzeArticles([article(0)]) == {}
     assert len(requests) == 3
     assert requests[1] == ("sleep", ai.AI_RETRY_WAIT_SEC)
 

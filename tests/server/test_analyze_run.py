@@ -1,11 +1,13 @@
 """server.analyze.run: collected 기사를 분석해 analyzed·hidden으로 저장. AI는 가짜로 바꾼다."""
 
 import json
+from datetime import datetime, timedelta
 
 import pytest
 
 from server import db
 from server.analyze import run
+from server.config import FRESH_HOURS
 
 
 @pytest.fixture
@@ -67,6 +69,23 @@ def test_results_are_saved_by_importance(connection, monkeypatch):
     assert saved["[광고] 패딩 할인"]["status"] == "hidden"
     assert saved["[광고] 패딩 할인"]["analyze_error"] == "규칙 [광고]"
     assert saved["[광고] 패딩 할인"]["category"] is None
+
+
+def test_ai_failure_keeps_fresh_articles_for_next_time(connection, monkeypatch):
+    stale = db.toDbTime(datetime.now(db.KST) - timedelta(hours=FRESH_HOURS + 1))
+    fresh = db.toDbTime(datetime.now(db.KST))
+    with connection:
+        connection.execute("UPDATE articles SET collected_at = ?", (fresh,))
+        connection.execute(
+            "UPDATE articles SET collected_at = ? WHERE id = ?", (stale, f"{1:016x}")
+        )
+    monkeypatch.setattr(run, "analyzeArticles", lambda articles: {})
+    assert run.analyzePending(connection) == 2
+    saved = rows(connection)
+    assert saved["서울 첫눈"]["status"] == "collected"
+    assert saved["기관 표창 수상"]["status"] == "hidden"
+    assert saved["기관 표창 수상"]["analyze_error"] == "AI 분석 실패"
+    assert saved["[광고] 패딩 할인"]["status"] == "hidden"
 
 
 def test_nothing_collected_skips_ai(connection, monkeypatch):

@@ -69,7 +69,7 @@ RESPONSE_FORMAT = {
 
 
 def defaultResult() -> dict:
-    """AI 결과가 없을 때 쓰는 값."""
+    """AI 응답에서 틀린 값을 대신 채우는 값."""
     return {
         "category": "etc",
         "object_en": "",
@@ -142,14 +142,15 @@ def cleanAnswer(articleId: str, answer: object) -> dict | None:
 def analyzeArticles(articles: list[dict]) -> dict[str, dict]:
     """규칙 필터에 안 걸린 기사를 AI로 분석해 {기사 id: 결과}로. 규칙에 걸린 기사는 결과에 없다.
 
-    호출이 실패했거나 쓸 수 없는 응답을 받은 기사는 한 번 더 보내고, 그래도 안 되면 기본값을 쓴다.
-    키가 없으면 호출 없이 모두 기본값.
+    호출이 실패했거나 쓸 수 없는 응답을 받은 기사는 한 번 더 보내고, 그래도 안 되면 결과에서 뺀다.
+    기본값으로 채우면 중요도로 거르지 못한 기사가 그대로 나가서, 다음 분석 때 다시 보내도록 비워 둔다.
+    키가 없으면 호출 없이 빈 결과.
     """
     targets = [a for a in articles if ruleReason(a["title"]) is None]
-    results = {a["id"]: defaultResult() for a in targets}
+    results = {}
     key = os.getenv("AI_API_KEY")
     if not key:
-        logger.warning("AI_API_KEY가 없어 AI 분석 없이 기본값을 씀")
+        logger.warning("AI_API_KEY가 없어 AI 분석을 하지 않음")
         return results
     pending = targets
     for attempt in range(2):
@@ -175,5 +176,5 @@ def analyzeArticles(articles: list[dict]) -> dict[str, dict]:
         if not pending:
             break
     if pending:
-        logger.warning("AI 분석을 다시 해도 안 된 기사 %d건은 기본값", len(pending))
+        logger.warning("AI 분석을 다시 해도 안 된 기사 %d건은 다음에 다시", len(pending))
     return results
