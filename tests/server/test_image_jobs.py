@@ -6,12 +6,13 @@ generate는 가짜로 바꾸고, 프레임 폴더는 임시 폴더를 쓴다.
 from datetime import datetime, timedelta
 
 import pytest
+from PIL import Image
 
 from server import db
 from server.config import FRESH_HOURS, GENERATE_MAX_ATTEMPTS
 from server.selector import pickNext
 from server.services import image_jobs
-from shared.schemas import FrameMeta, PipelineInput
+from shared.schemas import FRAME_SIZE_PX, FrameMeta, PipelineInput
 
 NOW = datetime(2026, 12, 2, 10, 0, tzinfo=db.KST)
 FRESH = db.toDbTime(NOW - timedelta(hours=1))
@@ -56,7 +57,13 @@ def framesDir(tmp_path, monkeypatch):
     return tmp_path / "frames"
 
 
-def fakeGenerate(framesDir, frameCount: int = 6, resultId: str | None = None):
+def fakeGenerate(
+    framesDir,
+    frameCount: int = 6,
+    resultId: str | None = None,
+    size: int = FRAME_SIZE_PX,
+    broken: bool = False,
+):
     """frame_00.png부터 frameCount장을 만들고 FrameMeta를 돌려주는 가짜 generate."""
 
     def fake(pipelineInput: PipelineInput) -> FrameMeta:
@@ -64,7 +71,10 @@ def fakeGenerate(framesDir, frameCount: int = 6, resultId: str | None = None):
         folder = framesDir / pipelineInput.id
         folder.mkdir(parents=True, exist_ok=True)
         for i in range(frameCount):
-            (folder / f"frame_{i:02d}.png").write_bytes(b"png")
+            path = folder / f"frame_{i:02d}.png"
+            Image.new("RGBA", (size, size)).save(path)
+            if broken:
+                path.write_bytes(path.read_bytes()[:40])  # 중간에 잘린 PNG
         return FrameMeta(
             id=resultId or pipelineInput.id,
             category=pipelineInput.category,
@@ -115,9 +125,11 @@ def test_six_frames_make_article_ready_for_next(connection, framesDir, monkeypat
     [
         lambda framesDir: fakeGenerate(framesDir, frameCount=5),
         lambda framesDir: fakeGenerate(framesDir, resultId=f"{0:016x}"),
+        lambda framesDir: fakeGenerate(framesDir, size=128),
+        lambda framesDir: fakeGenerate(framesDir, broken=True),
         brokenGenerate,
     ],
-    ids=["missing_frame", "other_id", "exception"],
+    ids=["missing_frame", "other_id", "wrong_size", "broken_png", "exception"],
 )
 def test_failure_is_retried_then_failed(connection, framesDir, monkeypatch, makeFake):
     monkeypatch.setattr(image_jobs, "generate", makeFake(framesDir))

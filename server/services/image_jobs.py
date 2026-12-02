@@ -1,6 +1,6 @@
 """C 호출 한 번: analyzed 기사 중 중요도가 가장 높은 한 건을 image_pipeline.generate()에 넘긴다.
 
-돌려받은 frame_dir에 프레임 6장이 있으면 ready로 저장해 /next에 나가게 한다. 없으면 시도 횟수를
+돌려받은 frame_dir에 공통 규격 프레임 6장이 있으면 ready로 저장해 /next에 나가게 한다. 없으면 시도 횟수를
 올려 다음에 다시 부르고, GENERATE_MAX_ATTEMPTS번째에도 안 되면 failed로 둔다.
 
 C와의 약속상 generate()는 한 번에 한 건만 부른다. server.scheduler가 이 작업을 하나씩만 돌린다.
@@ -10,12 +10,15 @@ import json
 import logging
 import sqlite3
 from datetime import datetime, timedelta
+from pathlib import Path
+
+from PIL import Image
 
 from image_pipeline import generate
 from server.config import FRESH_HOURS, GENERATE_MAX_ATTEMPTS
 from server.db import KST, toDbTime
 from shared.config import FRAMES_DIR
-from shared.schemas import FrameMeta, PipelineInput
+from shared.schemas import FRAME_SIZE_PX, FrameMeta, PipelineInput
 from shared.schemas.frames import FRAMES_PREFIX
 
 logger = logging.getLogger(__name__)
@@ -51,11 +54,25 @@ def toPipelineInput(row: sqlite3.Row) -> PipelineInput:
     )
 
 
+def isPlayableFrame(path: Path) -> bool:
+    """앱이 재생할 수 있는 프레임인지 본다: 열리는 PNG이고 공통 규격(FRAME_SIZE_PX 정사각형)."""
+    if not path.is_file():
+        return False
+    try:
+        with Image.open(path) as image:
+            image.verify()  # 잘린 파일·깨진 데이터를 여기서 걸러낸다
+            return image.format == "PNG" and image.size == (FRAME_SIZE_PX, FRAME_SIZE_PX)
+    except Exception:
+        # Pillow는 깨진 파일 종류에 따라 OSError 말고도 여러 예외를 낸다. 어느 쪽이든 못 쓰는 프레임이다.
+        logger.warning("열 수 없는 프레임: %s", path)
+        return False
+
+
 def hasFrames(meta: FrameMeta) -> bool:
-    """frame_dir에 frame_00.png~frame_05.png가 모두 있는지 본다."""
+    """frame_dir에 frame_00.png~frame_05.png가 모두 있고 앱이 재생할 수 있는지 본다."""
     # 주의: API(/frames)가 FRAMES_DIR 기준으로 내보내므로 같은 기준으로 찾는다.
     frameDir = FRAMES_DIR / meta.frame_dir.removeprefix(FRAMES_PREFIX)
-    return all((frameDir / name).is_file() for name in meta.frameNames())
+    return all(isPlayableFrame(frameDir / name) for name in meta.frameNames())
 
 
 def generateNext(connection: sqlite3.Connection, now: datetime | None = None) -> str | None:
