@@ -15,8 +15,10 @@ from server.db import KST, toDbTime
 
 logger = logging.getLogger(__name__)
 
+# 주의: OR IGNORE는 중복뿐 아니라 NOT NULL·CHECK 위반도 오류 없이 0건으로 넘겨서 쓰지 않는다.
+# 이미 있는 기사는 넣기 전에 걸러 두고, 남은 오류는 IntegrityError로 받아 기사별로 처리한다.
 INSERT_SQL = """
-INSERT OR IGNORE INTO articles
+INSERT INTO articles
     (id, url, title, source, summary, published_at, collected_at, keyword, trend_rank, image_url)
 VALUES
     (:id, :url, :title, :source, :summary, :published_at, :collected_at, :keyword, :trend_rank,
@@ -60,13 +62,17 @@ def collectOnce(connection: sqlite3.Connection) -> int:
                     **article,
                     "collected_at": collectedAt,
                 }
-                # 기사 한 건이 DB 조건(제목 없음 등)에 걸려도 그 기사만 빼고 나머지는 넣는다.
+                # 기사 한 건의 데이터 오류(제목 없음, 시각 형식, 중복)는 그 기사만 뺀다.
+                # 디스크·I/O 같은 DB 오류는 잡지 않아 전체가 롤백되고 아래 except에서 실패로 남는다.
                 try:
                     added += connection.execute(INSERT_SQL, params).rowcount
-                except sqlite3.Error:
+                except sqlite3.IntegrityError:
                     logger.exception("기사 저장 실패, 건너뜀: %s", article.get("url"))
         # 커밋이 끝난 뒤에야 센다. 커밋이 실패해 롤백되면 실제로 들어간 기사는 0건이다.
         inserted = added
+        # 새 기사가 있었는데 하나도 못 넣었으면 실패다. 새 기사가 0건(모두 중복)인 것은 정상이다.
+        if newArticles and not inserted:
+            raise RuntimeError(f"새 기사 {len(newArticles)}건 모두 저장 실패")
     except Exception as exc:  # 주의: 수집 실패로 스케줄러·서버가 멈추면 안 되어서 모두 잡는다
         logger.exception("수집 실패")
         error = str(exc)

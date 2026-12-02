@@ -119,14 +119,20 @@ def test_health_shows_successful_collect(tmp_path, fake):
 class FlakyConnection:
     """sqlite3 연결을 감싸 정해진 때 실패를 낸다. sqlite3.Connection은 C 타입이라 메서드를 바꿔 끼울 수 없다."""
 
-    def __init__(self, real, failCommits=0, failRunRecord=False):
+    def __init__(self, real, failCommits=0, failRunRecord=False, failInsertAt=None):
         self.real = real
         self.failCommits = failCommits
         self.failRunRecord = failRunRecord
+        self.failInsertAt = failInsertAt
+        self.inserts = 0
 
     def execute(self, sql, params=()):
         if self.failRunRecord and "collect_runs" in sql:
             raise sqlite3.OperationalError("database is locked")
+        if "INSERT INTO articles" in sql:
+            self.inserts += 1
+            if self.inserts == self.failInsertAt:
+                raise sqlite3.OperationalError("disk I/O error")
         return self.real.execute(sql, params)
 
     def __enter__(self):
@@ -172,3 +178,32 @@ def test_run_record_failure_does_not_raise(connection, fake, caplog):
     assert count(connection) == 2
     assert connection.execute("SELECT COUNT(*) FROM collect_runs").fetchone()[0] == 0
     assert "수집 기록 저장 실패" in caplog.text
+
+
+def test_all_new_articles_failing_is_not_success(connection, monkeypatch):
+    monkeypatch.setattr(run, "fetchTrends", lambda: list(ARTICLES))
+    monkeypatch.setattr(run, "fillArticles", lambda articles: articles)
+    monkeypatch.setattr(
+        run, "fillFromPage", lambda articles: [{**a, "title": None} for a in articles]
+    )
+    assert run.collectOnce(connection) == 0
+    last = lastRun(connection)
+    assert (last["ok"], last["inserted"]) == (0, 0)
+    assert last["error"] == "새 기사 2건 모두 저장 실패"
+
+
+def test_all_duplicates_is_success(connection, fake):
+    run.collectOnce(connection)
+    assert run.collectOnce(connection) == 0
+    last = lastRun(connection)
+    assert (last["ok"], last["inserted"], last["error"]) == (1, 0, None)
+
+
+def test_db_error_mid_insert_rolls_back_all(connection, fake):
+    # 두 번째 기사를 넣다 I/O 오류가 나면 첫 기사까지 롤백되고 0건으로 기록된다
+    flaky = FlakyConnection(connection, failInsertAt=2)
+    assert run.collectOnce(flaky) == 0
+    assert count(connection) == 0
+    last = lastRun(connection)
+    assert (last["ok"], last["inserted"]) == (0, 0)
+    assert "disk I/O error" in last["error"]
