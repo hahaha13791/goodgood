@@ -34,3 +34,7 @@ OG_PAGE_MAX_BYTES = 512 * 1024  # og:image는 <head>에 있어서 기사 페이�
 # og:image 주소에 이 말이 있으면 기사 사진이 아니라 언론사 로고·기본 그림으로 보고 버린다
 OG_IMAGE_SKIP_WORDS = ("logo", "default", "noimage", "no_image", "no-image", "blank")
 COLLECT_INTERVAL_MIN = 30  # 수집 주기 (스케줄러 연결은 #102)
+
+# 분석. 제목에 이 표시가 대괄호로 붙은 기사는 뉴스가 아니라고 보고 AI 없이 거른다.
+# 대괄호 표시만 쓴다. "할인"·"수상" 같은 낱말은 진짜 뉴스에도 나와서 AI 중요도에 맡긴다.
+RULE_TAGS = ("광고", "AD", "PR", "포토", "사진", "부고", "인사", "게시판")
