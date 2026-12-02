@@ -21,3 +21,7 @@ TRENDS_RSS_URL = "https://trends.google.com/trending/rss?geo=KR"
 TOP_KEYWORDS = 20  # 인기 검색어 상위 몇 개까지 볼지 (RSS가 이보다 적게 주면 있는 만큼)
 ARTICLES_PER_KEYWORD = 2  # 키워드 하나에서 가져올 기사 수
 HTTP_TIMEOUT_SEC = 10  # 수집 HTTP 요청 하나의 제한 시간
+# 네이버 검색은 NAVER API HUB 주소. 한도는 하루 25,000회·한 달 775,000회, 어느 쪽이든 넘으면 429로 막힌다.
+NAVER_NEWS_URL = "https://naverapihub.apigw.ntruss.com/search/v1/news"
+NAVER_MIN_INTERVAL_SEC = 0.05  # 키 하나당 초당 호출 한도(50rps)를 넘지 않게 호출 사이에 두는 간격
+NAVER_DISPLAY = 10  # 키워드 하나로 검색해 볼 네이버 기사 수 (주소 맞추기·부족분 채우기에 씀)
