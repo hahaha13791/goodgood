@@ -2,7 +2,7 @@
 
 import logging
 
-from PySide6.QtCore import QMetaObject, QObject, Qt, Slot
+from PySide6.QtCore import QMetaObject, QObject, Qt, Signal, Slot
 from PySide6.QtWidgets import QApplication, QMenu, QStyle, QSystemTrayIcon
 
 from desktop.main_window import MainWindow
@@ -11,7 +11,9 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class SystemTray(QObject):
-    """메인 창 열기, 오버레이와 뉴스 표시 제어, 앱 종료를 제공한다."""
+    """메인 창과 설정 열기, 오버레이와 뉴스 표시 제어, 앱 종료를 제공한다."""
+
+    settingsRequested = Signal()
 
     def __init__(self, app: QApplication, window: MainWindow) -> None:
         """트레이를 준비하고 앱 종료 시 정리하도록 연결한다."""
@@ -72,6 +74,8 @@ class SystemTray(QObject):
         """트레이 메뉴를 구성하고 오버레이와 뉴스 표시의 상태를 반영한다."""
         window = self._window
         menu.addAction("메인 창 열기", self._showMainWindow)
+        settingsAction = menu.addAction("설정")
+        settingsAction.triggered.connect(self.settingsRequested)
         menu.addSeparator()
         showAction = menu.addAction("오버레이 표시", window.showOverlay)
         hideAction = menu.addAction("오버레이 숨기기", window.hideOverlay)

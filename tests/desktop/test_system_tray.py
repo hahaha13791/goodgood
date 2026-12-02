@@ -9,6 +9,7 @@ from typing import Never
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, Qt, QTimer
 from PySide6.QtGui import QAction, QIcon, QImage, QPixmap
+from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 from shiboken6 import isValid
 
@@ -141,6 +142,7 @@ def test_start_creates_visible_tray_icon_with_context_menu(
     assert isinstance(menu, QMenu)
     assert [None if action.isSeparator() else action.text() for action in menu.actions()] == [
         "메인 창 열기",
+        "설정",
         None,
         "오버레이 표시",
         "오버레이 숨기기",
@@ -151,6 +153,7 @@ def test_start_creates_visible_tray_icon_with_context_menu(
         "앱 종료",
     ]
     assert _findAction(menu, "메인 창 열기").isEnabled()
+    assert _findAction(menu, "설정").isEnabled()
     assert _findAction(menu, "앱 종료").isEnabled()
     assert _findAction(menu, "오버레이 표시").isEnabled() == (not overlayVisible)
     assert _findAction(menu, "오버레이 숨기기").isEnabled() == overlayVisible
@@ -197,6 +200,23 @@ def test_open_action_restores_the_existing_main_window(
 
     assert mainWindow.isVisible()
     assert mainWindow.overlayWindow is overlay
+
+
+def test_settings_action_requests_settings_without_opening_main_window(
+    systemTray: SystemTray, trayIcons: list[QSystemTrayIcon], mainWindow: MainWindow
+) -> None:
+    """숨겨진 메인 창을 열지 않고 트레이에서 설정 열기를 요청한다."""
+    assert systemTray.start()
+    mainWindow.show()
+    assert mainWindow.close()
+    settingsRequests = QSignalSpy(systemTray.settingsRequested)
+    menu = trayIcons[0].contextMenu()
+    assert menu is not None
+
+    _findAction(menu, "설정").trigger()
+
+    assert settingsRequests.count() == 1
+    assert mainWindow.isHidden()
 
 
 def test_double_click_opens_hidden_or_minimized_main_window(

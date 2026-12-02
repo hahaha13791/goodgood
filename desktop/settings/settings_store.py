@@ -9,7 +9,7 @@ from tempfile import NamedTemporaryFile
 from typing import Never
 
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "data" / "config.json"
-_ALLOWED_DISPLAY_INTERVALS = (15, 30, 60)
+ALLOWED_DISPLAY_INTERVALS = (15, 30, 60)
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -44,8 +44,8 @@ def _getSettingError(key: str, value: object, defaultValue: object) -> str | Non
     # bool은 int의 서브클래스이므로 정확한 자료형을 비교한다.
     if type(value) is not expectedType:
         return f"{expectedType.__name__} 자료형이어야 합니다."
-    if key == "display_interval_minutes" and value not in _ALLOWED_DISPLAY_INTERVALS:
-        return f"{_ALLOWED_DISPLAY_INTERVALS} 중 하나여야 합니다."
+    if key == "display_interval_minutes" and value not in ALLOWED_DISPLAY_INTERVALS:
+        return f"{ALLOWED_DISPLAY_INTERVALS} 중 하나여야 합니다."
     return None
 
 
