@@ -1,4 +1,4 @@
-"""Qt 네트워크를 쓰는 Health 조회를 로컬 HTTP 응답으로 검증한다."""
+"""Qt 네트워크를 쓰는 뉴스 API 조회를 로컬 HTTP 응답으로 검증한다."""
 
 from collections.abc import Iterator
 
@@ -8,8 +8,17 @@ from PySide6.QtNetwork import QHostAddress, QTcpServer, QTcpSocket
 from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QApplication
 
-from desktop.feed.api_client import HealthClient, HealthError, HealthFailure, HealthResult
-from shared.schemas import Health
+from desktop.feed.api_client import (
+    ApiError,
+    ApiFailure,
+    HealthClient,
+    HealthError,
+    HealthFailure,
+    HealthResult,
+    NewsClient,
+    NextResult,
+)
+from shared.schemas import Health, NextItem
 
 
 class FakeHealthServer(QTcpServer):
@@ -56,7 +65,7 @@ def healthServer(qtApp: QApplication) -> Iterator[FakeHealthServer]:
     server.close()
 
 
-def getResult(completed: QSignalSpy) -> HealthResult:
+def getResult(completed: QSignalSpy) -> HealthResult | NextResult:
     """비동기 응답이 한 번만 도착했는지 확인한다."""
     if not completed.count():
         assert completed.wait(5000)
@@ -173,3 +182,62 @@ def test_deduplicates_requests_and_cancels_without_a_result(healthServer: FakeHe
     client.checkHealth()
     assert getResult(completed) == Health(ok=False)
     assert requests.count() == 2
+
+
+def test_next_returns_a_validated_item_from_configured_server(
+    healthServer: FakeHealthServer,
+) -> None:
+    """공통 스키마의 기사를 파싱하고 목업용 쿼리도 전달한다."""
+    article = NextItem(
+        id="0123456789abcdef",
+        category="life",
+        title="새 기사",
+        summary="본문 요약",
+        url="https://example.com/article",
+        frames_url="/frames/library/default_life/",
+    )
+    healthServer.body = article.model_dump_json().encode()
+    client = NewsClient(healthServer.baseUrl + "/?case=normal")
+    requests = QSignalSpy(healthServer.requestReceived)
+    completed = QSignalSpy(client.completed)
+    client.fetchNext()
+
+    assert getResult(completed) == article
+    assert requests.at(0) == [b"GET /next?case=normal HTTP/1.1"]
+
+
+@pytest.mark.parametrize(
+    ("statusCode", "body", "expected"),
+    (
+        (204, b"", None),
+        (503, b"", ApiFailure(ApiError.HTTP, 503)),
+        (200, b"{invalid", ApiFailure(ApiError.INVALID_RESPONSE)),
+        (200, b'{"id":12}', ApiFailure(ApiError.INVALID_RESPONSE)),
+    ),
+)
+def test_next_distinguishes_empty_and_failed_responses(
+    healthServer: FakeHealthServer, statusCode: int, body: bytes, expected: NextResult
+) -> None:
+    """204 응답, HTTP 오류, JSON 및 모델 오류를 구분한다."""
+    healthServer.statusCode = statusCode
+    healthServer.body = body
+    client = NewsClient(healthServer.baseUrl)
+    completed = QSignalSpy(client.completed)
+    client.fetchNext()
+
+    assert getResult(completed) == expected
+
+
+def test_next_timeout_keeps_qt_responsive(healthServer: FakeHealthServer) -> None:
+    """응답이 늦어도 Qt 타이머가 실행되고 타임아웃을 보고한다."""
+    healthServer.body = None
+    client = NewsClient(healthServer.baseUrl, timeoutMs=100)
+    completed = QSignalSpy(client.completed)
+    timer = QTimer()
+    processed = QSignalSpy(timer.timeout)
+    timer.setSingleShot(True)
+    timer.start(0)
+    client.fetchNext()
+
+    assert getResult(completed) == ApiFailure(ApiError.TIMEOUT)
+    assert processed.count() == 1
