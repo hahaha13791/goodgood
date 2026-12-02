@@ -169,3 +169,32 @@ def test_waits_between_calls(monkeypatch):
     monkeypatch.setattr(naver.time, "sleep", waits.append)
     naver.fillArticles([TREND[0], SECOND])
     assert waits == [naver.NAVER_MIN_INTERVAL_SEC]
+
+
+def test_broken_items_are_skipped(monkeypatch):
+    broken = {
+        "items": [
+            {"originallink": "https://news.example.com/no-title"},
+            {"title": "주소 없는 기사"},
+            "문자열 항목",
+            {
+                "title": "<b>멀쩡한</b> 기사",
+                "link": "https://news.example.com/ok",
+                "description": None,
+            },
+        ]
+    }
+    useNaver(monkeypatch, lambda request: httpx.Response(200, json=broken))
+    assert naver.searchNaver("첫눈") == [
+        {
+            "url": "https://news.example.com/ok",
+            "title": "멀쩡한 기사",
+            "summary": "",
+            "published_at": None,
+        }
+    ]
+
+
+def test_items_not_list_is_empty(monkeypatch):
+    useNaver(monkeypatch, lambda request: httpx.Response(200, json={"items": "x"}))
+    assert naver.searchNaver("첫눈") == []

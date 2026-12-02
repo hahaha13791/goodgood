@@ -61,16 +61,25 @@ def searchNaver(keyword: str) -> list[dict]:
     except (httpx.HTTPError, ValueError, KeyError) as error:
         logger.warning("네이버 검색 실패 (%s): %s", keyword, error)
         return []
-    return [
-        {
-            "url": item.get("originallink") or item["link"],
-            "title": cleanText(item["title"]),
-            "summary": cleanText(item.get("description", "")),
-            "published_at": parseTime(item.get("pubDate")),
-        }
-        for item in items
-        if item.get("originallink") or item.get("link")
-    ]
+    articles = []
+    for item in items if isinstance(items, list) else []:
+        # 기사 한 건의 모양이 이상해도 나머지는 쓴다. 주소·제목이 없으면 그 기사만 건너뛴다.
+        if not isinstance(item, dict):
+            continue
+        url = item.get("originallink") or item.get("link")
+        title = cleanText(item.get("title") or "")
+        if not isinstance(url, str) or not url or not title:
+            logger.info("네이버 기사 건너뜀 (%s): 주소나 제목 없음", keyword)
+            continue
+        articles.append(
+            {
+                "url": url,
+                "title": title,
+                "summary": cleanText(item.get("description") or ""),
+                "published_at": parseTime(item.get("pubDate")),
+            }
+        )
+    return articles
 
 
 def fillArticles(articles: list[dict]) -> list[dict]:
