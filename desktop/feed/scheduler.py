@@ -6,12 +6,12 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QTimer, Slot
 
-from desktop.feed.api_client import NEWS_TIMEOUT_MS, ApiFailure, NewsClient, NextResult
+from desktop.feed.api_client import NEWS_TIMEOUT_MS, ApiFailure, EventClient, NewsClient, NextResult
 from desktop.feed.frame_cache import FRAME_TIMEOUT_MS, FrameCache, FrameFailure
 from desktop.main_window import MainWindow
 from desktop.settings.settings_store import CONFIG_PATH
 from shared.config import SERVER_URL
-from shared.schemas import NextItem
+from shared.schemas import EventIn, NextItem
 
 _LOGGER = logging.getLogger(__name__)
 _MINUTE_MS = 60_000
@@ -45,17 +45,23 @@ class NewsScheduler(QObject):
         self._cache = FrameCache(
             baseUrl, cacheDir, self, timeoutMs=FRAME_TIMEOUT_MS if timeoutMs is None else timeoutMs
         )
+        self._events = EventClient(
+            baseUrl, self, timeoutMs=NEWS_TIMEOUT_MS if timeoutMs is None else timeoutMs
+        )
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._requestNext)
         self._client.completed.connect(self._nextCompleted)
         self._cache.completed.connect(self._framesCompleted)
+        self._events.completed.connect(self._eventCompleted)
         window.overlayControlsChanged.connect(self._syncControls)
         window.newsDisplayEnded.connect(self._displayEnded)
+        window.newsArticleOpened.connect(self._articleOpened)
 
         self._isRunning = False
         self._phase = _Phase.WAITING
         self._pendingArticle: NextItem | None = None
+        self._hasOpenedArticle = False
         self._remainingMs = 0
         self._intervalMs = window.appSettings.display_interval_minutes * _MINUTE_MS
 
@@ -76,6 +82,7 @@ class NewsScheduler(QObject):
         if self._phase is _Phase.PRESENTING:
             self._window.hideOverlay()
         self._cancelRequests()
+        self._events.cancel()
 
     @Slot()
     def _syncControls(self) -> None:
@@ -142,6 +149,7 @@ class NewsScheduler(QObject):
         assert article is not None
         if isinstance(result, Path):
             self._phase = _Phase.PRESENTING
+            self._hasOpenedArticle = False
             if self._window.showNewsArticle(result, article):
                 return
         else:
@@ -151,7 +159,20 @@ class NewsScheduler(QObject):
     @Slot(object, bool)
     def _displayEnded(self, article: NextItem, isComplete: bool) -> None:
         if self._isRunning and self._phase is _Phase.PRESENTING:
+            if isComplete and not self._hasOpenedArticle:
+                self._events.sendEvent(EventIn(id=article.id, event="shown"))
             self._scheduleNext()
+
+    @Slot(object)
+    def _articleOpened(self, article: NextItem) -> None:
+        if self._phase is _Phase.PRESENTING and not self._hasOpenedArticle:
+            self._hasOpenedArticle = True
+            self._events.sendEvent(EventIn(id=article.id, event="opened"))
+
+    @Slot(object, object)
+    def _eventCompleted(self, event: EventIn, failure: ApiFailure | None) -> None:
+        if failure is not None:
+            _LOGGER.warning("뉴스 %s 이벤트를 보내지 못했습니다. %s", event.event, failure)
 
     def _scheduleNext(self) -> None:
         self._phase = _Phase.WAITING

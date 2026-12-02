@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication
 from desktop.feed.api_client import (
     ApiError,
     ApiFailure,
+    EventClient,
     HealthClient,
     HealthError,
     HealthFailure,
@@ -18,7 +19,7 @@ from desktop.feed.api_client import (
     NewsClient,
     NextResult,
 )
-from shared.schemas import Health, NextItem
+from shared.schemas import EventIn, Health, NextItem
 
 
 class FakeHealthServer(QTcpServer):
@@ -241,3 +242,25 @@ def test_next_timeout_keeps_qt_responsive(healthServer: FakeHealthServer) -> Non
 
     assert getResult(completed) == ApiFailure(ApiError.TIMEOUT)
     assert processed.count() == 1
+
+
+@pytest.mark.parametrize(
+    ("statusCode", "expected"),
+    ((204, None), (503, ApiFailure(ApiError.HTTP, 503))),
+)
+def test_event_client_reports_success_or_failure_asynchronously(
+    healthServer: FakeHealthServer, statusCode: int, expected: ApiFailure | None
+) -> None:
+    """같은 주소의 POST /events가 204 또는 전송 오류를 신호로 반환한다."""
+    healthServer.statusCode = statusCode
+    healthServer.body = b""
+    client = EventClient(healthServer.baseUrl + "/?case=events_error")
+    event = EventIn(id="0123456789abcdef", event="shown")
+    requests = QSignalSpy(healthServer.requestReceived)
+    completed = QSignalSpy(client.completed)
+    client.sendEvent(event)
+
+    assert completed.count() == 0
+    assert completed.wait(5000)
+    assert completed.at(0) == [event, expected]
+    assert requests.at(0) == [b"POST /events?case=events_error HTTP/1.1"]

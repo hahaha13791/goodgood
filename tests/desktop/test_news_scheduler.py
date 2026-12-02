@@ -1,22 +1,24 @@
 """뉴스 조회 간격과 창 상태에 따른 스케줄러 동작을 검증한다."""
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QAbstractAnimation, QObject, Signal
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QPushButton
 
+from desktop import main_window
 from desktop.animations.presentation import PRESENTATION_DURATION_MS
 from desktop.feed import scheduler
 from desktop.feed.api_client import ApiError, ApiFailure, HealthClient
 from desktop.feed.scheduler import NewsScheduler
 from desktop.main_window import MainWindow
+from desktop.overlay_window import OverlayWindow
 from desktop.settings.settings_store import DEFAULT_SETTINGS
 from shared.mock import MOCK_DIR, MOCK_SERVER_URL
-from shared.schemas import NextItem
+from shared.schemas import EventIn, NextItem
 
 _MINUTE_MS = 60_000
 
@@ -75,6 +77,22 @@ class PendingFrames(QObject):
             self.isPending = False
 
 
+class RecordedEvents(QObject):
+    """스케줄러가 보낼 이벤트를 기록하고 응답을 제어한다."""
+
+    completed = Signal(object, object)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.events: list[EventIn] = []
+
+    def sendEvent(self, event: EventIn) -> None:
+        self.events.append(event)
+
+    def cancel(self) -> None:
+        pass
+
+
 @dataclass
 class RunningSchedule:
     """실제 창과 스케줄러, 제어할 수 있는 네트워크 경계를 묶는다."""
@@ -83,6 +101,7 @@ class RunningSchedule:
     schedule: NewsScheduler
     news: PendingNews
     frames: PendingFrames
+    events: RecordedEvents
     article: NextItem
     directory: Path
 
@@ -119,8 +138,10 @@ def runningSchedule(
     """실제 목업 프레임과 임시 설정 경로로 독립된 스케줄러를 시작한다."""
     news = PendingNews()
     frames = PendingFrames()
+    events = RecordedEvents()
     monkeypatch.setattr(scheduler, "NewsClient", lambda *args, **kwargs: news)
     monkeypatch.setattr(scheduler, "FrameCache", lambda *args, **kwargs: frames)
+    monkeypatch.setattr(scheduler, "EventClient", lambda *args, **kwargs: events)
     monkeypatch.setattr(HealthClient, "checkHealth", lambda _client: None)
     window = MainWindow(configPath=tmp_path / "config.json")
     schedule = NewsScheduler(window, MOCK_SERVER_URL, cacheDir=tmp_path / "frames")
@@ -129,7 +150,7 @@ def runningSchedule(
     directory = MOCK_DIR / "frames" / Path(article.frames_url).name
     try:
         schedule.start()
-        yield RunningSchedule(window, schedule, news, frames, article, directory)
+        yield RunningSchedule(window, schedule, news, frames, events, article, directory)
     finally:
         schedule.stop()
         window.close()
@@ -245,6 +266,50 @@ def test_manual_hiding_during_fullscreen_cancels_restore_and_restarts_wait(
     run.window.hideOverlay()
     run.window.setFullscreen(False)
     assert run.window.overlayWindow.isHidden() and run.news.requests == 1
+    assert not run.events.events
     assert run.window._presentation._timeline.state() == QAbstractAnimation.State.Stopped
     run.elapseInterval()
     assert run.news.requests == 2
+
+
+def test_normal_expiry_reports_shown_and_network_failure_does_not_stop_schedule(
+    runningSchedule: RunningSchedule,
+) -> None:
+    """실제로 표시한 기사의 정상 종료만 기록하고 이벤트 실패 뒤에도 조회한다."""
+    run = runningSchedule
+    run.showArticle()
+    run.window.setFullscreen(True)
+    assert not run.events.events
+    run.window.setFullscreen(False)
+    timeline = run.window._presentation._timeline
+    timeline.setCurrentTime(PRESENTATION_DURATION_MS)
+    event = EventIn(id=run.article.id, event="shown")
+    assert run.events.events == [event]
+    run.events.completed.emit(event, ApiFailure(ApiError.HTTP, 503))
+    run.elapseInterval()
+    assert run.news.requests == 2
+
+
+def test_successful_open_is_recorded_once_and_suppresses_expiry_event(
+    runningSchedule: RunningSchedule,
+    monkeypatch: pytest.MonkeyPatch,
+    hoverOverlay: Callable[[OverlayWindow], None],
+) -> None:
+    """실패한 원문 열기는 기록하지 않고 성공한 원문 열기는 노출당 한 번 기록한다."""
+    run = runningSchedule
+    window = run.window
+    openResults = iter((False, True, True))
+    monkeypatch.setattr(main_window, "openArticle", lambda _url: next(openResults))
+    run.showArticle()
+    hoverOverlay(window.overlayWindow)
+    button = window.newsCard.findChild(QPushButton)
+    assert window.newsCard.isVisible() and button is not None
+    button.click()
+    assert not run.events.events
+    button.click()
+    button.click()
+    window.setFullscreen(True)
+    window.setFullscreen(False)
+    window._presentation._timeline.setCurrentTime(PRESENTATION_DURATION_MS)
+    assert run.events.events == [EventIn(id=run.article.id, event="opened")]
+    assert window.overlayWindow.isHidden() and run.schedule._timer.isActive()

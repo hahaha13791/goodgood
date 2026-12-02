@@ -28,6 +28,7 @@ class MainWindow(QMainWindow):
 
     overlayControlsChanged = Signal()
     newsDisplayEnded = Signal(object, bool)
+    newsArticleOpened = Signal(object)
 
     def __init__(
         self,
@@ -311,5 +312,10 @@ class MainWindow(QMainWindow):
     @Slot()
     def _openCurrentArticle(self) -> None:
         """사용자가 누른 카드의 원문을 열고 실패하면 카드에 알린다."""
-        if self._article is not None:
-            self._newsCard.setOpenError(not openArticle(self._article.url))
+        article = self._article
+        if article is None:
+            return
+        isOpened = openArticle(article.url)
+        self._newsCard.setOpenError(not isOpened)
+        if isOpened and self._scheduledArticle is article:
+            self.newsArticleOpened.emit(article)

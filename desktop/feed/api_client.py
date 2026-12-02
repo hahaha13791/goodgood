@@ -4,11 +4,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum, auto
 
-from PySide6.QtCore import QObject, QTimer, QUrl, Signal
+from PySide6.QtCore import QObject, QTimer, QUrl, Signal, Slot
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
 from shared.config import SERVER_URL
-from shared.schemas import Health, NextItem
+from shared.schemas import EventIn, Health, NextItem
 
 HEALTH_TIMEOUT_MS = 3000
 NEWS_TIMEOUT_MS = 5000
@@ -174,6 +174,49 @@ class NewsClient(_JsonClient):
             return NextItem.model_validate_json(bytes(reply.readAll()), strict=True)
         except ValueError:
             return ApiFailure(ApiError.INVALID_RESPONSE)
+
+
+class EventClient(QObject):
+    """표시 흐름과 독립적으로 기사 이벤트를 전송한다."""
+
+    completed = Signal(object, object)
+
+    def __init__(
+        self,
+        baseUrl: str = SERVER_URL,
+        parent: QObject | None = None,
+        *,
+        timeoutMs: int = NEWS_TIMEOUT_MS,
+    ) -> None:
+        """공통 서버 주소와 POST /events 응답 제한 시간을 설정한다."""
+        super().__init__(parent)
+        self._url = serverEndpoint(baseUrl, "/events")
+        self._timeoutMs = timeoutMs
+        self._network = QNetworkAccessManager(self)
+        self._network.finished.connect(self._finishRequest)
+        self._events: dict[QNetworkReply, EventIn] = {}
+
+    def sendEvent(self, event: EventIn) -> None:
+        """전송을 시작하고 결과를 기다리는 동안 UI와 스케줄을 유지한다."""
+        request = serverRequest(self._url)
+        request.setHeader(QNetworkRequest.KnownHeaders.ContentTypeHeader, "application/json")
+        request.setTransferTimeout(self._timeoutMs)
+        reply = self._network.post(request, event.model_dump_json().encode())
+        self._events[reply] = event
+
+    def cancel(self) -> None:
+        """종료 시 진행 중인 이벤트를 조용히 중단한다."""
+        replies = tuple(self._events)
+        self._events.clear()
+        for reply in replies:
+            reply.abort()
+
+    @Slot(QNetworkReply)
+    def _finishRequest(self, reply: QNetworkReply) -> None:
+        reply.deleteLater()
+        event = self._events.pop(reply, None)
+        if event is not None:
+            self.completed.emit(event, readRequestFailure(reply, (204,)))
 
 
 def readRequestFailure(
