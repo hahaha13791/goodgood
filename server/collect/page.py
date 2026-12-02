@@ -12,6 +12,7 @@ import logging
 import socket
 from urllib.parse import urljoin, urlsplit
 
+import httpcore
 import httpx
 from bs4 import BeautifulSoup
 
@@ -22,39 +23,48 @@ logger = logging.getLogger(__name__)
 
 
 class BlockedAddressError(Exception):
-    """공용 인터넷이 아닌 주소(사설망·로컬)로 가는 요청."""
+    """공용 인터넷이 아닌 주소(사설망·로컬)로 가는 연결."""
 
 
-def checkPublicHost(request: httpx.Request) -> None:
-    """요청마다(리다이렉트 포함) 호스트가 공용 주소인지 본다. 기사 주소로 내부망을 찌르지 못하게.
-
-    연결할 때 DNS를 다시 물어 답이 바뀔 수 있어(DNS rebinding) checkConnectedAddress로 한 번 더 본다.
-    """
-    host = request.url.host
+def resolvePublicAddress(host: str, port: int) -> str:
+    """호스트를 한 번 조회해 모든 답이 공용 주소일 때만 첫 IP를 돌려준다. 아니면 BlockedAddressError."""
     try:
-        infos = socket.getaddrinfo(host, None)
-    except socket.gaierror as error:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except (socket.gaierror, UnicodeError) as error:
         raise BlockedAddressError(f"주소를 찾지 못함: {host}") from error
-    for info in infos:
-        if not ipaddress.ip_address(info[4][0]).is_global:
-            raise BlockedAddressError(f"공용 주소가 아님: {host}")
+    addresses = [info[4][0] for info in infos]
+    if not addresses or not all(ipaddress.ip_address(a).is_global for a in addresses):
+        raise BlockedAddressError(f"공용 주소가 아님: {host}")
+    return addresses[0]
 
 
-def checkConnectedAddress(response: httpx.Response) -> None:
-    """실제로 연결된 IP가 공용 주소인지 본다. 본문을 읽기 전이라 내부 주소의 응답 내용은 읽지 않는다.
+class PublicOnlyBackend(httpcore.SyncBackend):
+    """TCP 연결 직전에 주소를 검사하고, 검사한 그 IP로 연결한다(리다이렉트 포함 모든 연결).
 
-    연결 주소를 알 수 없으면 막는다(확인 못 한 곳은 안전하지 않다고 본다).
+    검사와 연결이 같은 DNS 답을 쓰므로, 그 사이 답이 바뀌는 DNS rebinding으로 내부망에 요청이 나가지 않는다.
+    HTTPS 인증서 확인(SNI)은 httpcore가 원래 호스트 이름으로 하므로 IP로 연결해도 그대로 된다.
     """
-    stream = response.extensions.get("network_stream")
-    address = stream.get_extra_info("server_addr") if stream else None
-    if not address or not ipaddress.ip_address(address[0]).is_global:
-        raise BlockedAddressError(f"실제 연결 주소가 공용 주소가 아님: {response.url.host}")
+
+    def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        address = resolvePublicAddress(host, port)
+        return super().connect_tcp(address, port, timeout, local_address, socket_options)
+
+
+def makeClient() -> httpx.Client:
+    """기사 페이지용 httpx 클라이언트. 모든 연결이 PublicOnlyBackend를 거친다."""
+    transport = httpx.HTTPTransport()
+    # 주의: httpx에 연결 방식을 바꾸는 공개 옵션이 없어 내부 속성을 바꿔 끼운다.
+    # httpx를 올리다 이 속성이 없어지면 test_client_uses_public_only_backend가 깨진다.
+    transport._pool._network_backend = PublicOnlyBackend()
+    # 프록시를 거치면 연결 대상이 프록시가 되어 검사가 무의미해서 환경 변수 프록시는 쓰지 않는다.
+    return httpx.Client(
+        transport=transport, timeout=HTTP_TIMEOUT_SEC, follow_redirects=True, trust_env=False
+    )
 
 
 def readPageHead(url: str) -> bytes:
     """기사 페이지 앞부분(OG_PAGE_MAX_BYTES까지)만 받는다."""
-    hooks = {"request": [checkPublicHost], "response": [checkConnectedAddress]}
-    client = httpx.Client(timeout=HTTP_TIMEOUT_SEC, follow_redirects=True, event_hooks=hooks)
+    client = makeClient()
     with client, client.stream("GET", url) as response:
         response.raise_for_status()
         data = b""

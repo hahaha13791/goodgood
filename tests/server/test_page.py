@@ -1,5 +1,6 @@
 """server.collect.page: 기사 페이지에서 사진·요약·발행 시각 읽기. 실제 사이트에는 접속하지 않는다."""
 
+import httpcore
 import httpx
 import pytest
 
@@ -8,42 +9,15 @@ from server.collect import page
 PAGE = "https://news.example.com/article/1"
 
 
-class FakeStream:
-    """httpx 응답의 network_stream 자리. 실제로 연결된 주소를 흉내 낸다."""
-
-    def __init__(self, address: str):
-        self.address = address
-
-    def get_extra_info(self, name):
-        return (self.address, 443) if name == "server_addr" else None
-
-
 @pytest.fixture
 def serve(monkeypatch):
-    """httpx.Client를 가짜 응답으로 바꾼다. 공용 주소 검사(DNS·실제 연결 주소)는 그대로 거친다.
+    """페이지 클라이언트의 연결을 가짜 응답으로 바꾼다. 주소 검사는 PublicOnlyBackend 테스트에서 따로 본다."""
 
-    addresses: 호스트별 DNS 답. connected: 실제 연결 주소(없으면 DNS 답과 같음).
-    """
-    realClient = httpx.Client
-
-    def use(handler, publicHost=True, addresses=None, connected=None):
-        default = "93.184.216.34" if publicHost else "127.0.0.1"
-        addresses = addresses or {}
-
-        def resolve(host, port):
-            return [(None, None, None, None, (addresses.get(host, default), 0))]
-
-        def withStream(request):
-            response = handler(request)
-            address = connected or addresses.get(request.url.host, default)
-            response.extensions["network_stream"] = FakeStream(address)
-            return response
-
-        monkeypatch.setattr(page.socket, "getaddrinfo", resolve)
+    def use(handler):
         monkeypatch.setattr(
-            page.httpx,
-            "Client",
-            lambda **kwargs: realClient(transport=httpx.MockTransport(withStream), **kwargs),
+            page,
+            "makeClient",
+            lambda: httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True),
         )
 
     return use
@@ -85,16 +59,6 @@ def test_failure_is_none(serve, handler):
     assert page.readPageMeta(PAGE)["image_url"] is None
 
 
-def test_private_address_is_blocked(serve):
-    requests = []
-    serve(
-        lambda request: requests.append(request) or html('<meta property="og:image" content="x">'),
-        publicHost=False,
-    )
-    assert page.readPageMeta("http://localhost:8000/next")["image_url"] is None
-    assert requests == []
-
-
 def test_non_http_url_is_none():
     assert page.readPageMeta("file:///C:/secret.txt")["image_url"] is None
 
@@ -123,48 +87,6 @@ def test_fill_prefers_og_image(serve):
         "https://rss.example.com/thumb.jpg",
         None,
     ]
-
-
-def test_redirect_to_private_address_is_blocked(serve):
-    seen = []
-
-    def handler(request):
-        seen.append(request.url.host)
-        return httpx.Response(302, headers={"Location": "http://internal.example.com/admin"})
-
-    serve(
-        handler,
-        addresses={"news.example.com": "93.184.216.34", "internal.example.com": "192.168.0.10"},
-    )
-    assert page.readPageMeta(PAGE)["image_url"] is None
-    assert seen == ["news.example.com"]
-
-
-def test_dns_rebinding_is_blocked_by_connected_address(serve):
-    # DNS 확인 때는 공용 주소였지만 실제 연결은 내부 주소로 된 경우
-    serve(
-        lambda request: html('<meta property="og:image" content="https://img.example.com/a.jpg">'),
-        connected="10.0.0.5",
-    )
-    assert page.readPageMeta(PAGE) == {"image_url": None, "summary": None, "published_at": None}
-
-
-def test_unknown_connected_address_is_blocked(monkeypatch):
-    realClient = httpx.Client
-    monkeypatch.setattr(
-        page.socket,
-        "getaddrinfo",
-        lambda host, port: [(None, None, None, None, ("93.184.216.34", 0))],
-    )
-    monkeypatch.setattr(
-        page.httpx,
-        "Client",
-        lambda **kwargs: realClient(
-            transport=httpx.MockTransport(lambda r: html("<title>x</title>")), **kwargs
-        ),
-    )
-    with pytest.raises(page.BlockedAddressError):
-        page.readPageHead(PAGE)
 
 
 def test_one_broken_article_does_not_stop_others(serve, monkeypatch):
@@ -267,3 +189,77 @@ def test_fill_failed_page_keeps_article(serve):
             "published_at": None,
         }
     ]
+
+
+def fakeDns(monkeypatch, answers):
+    """socket.getaddrinfo를 가짜로. 물어본 호스트를 기록한다."""
+    asked = []
+
+    def resolve(host, port, type=0):
+        asked.append(host)
+        return [(None, None, None, None, (address, port)) for address in answers[host]]
+
+    monkeypatch.setattr(page.socket, "getaddrinfo", resolve)
+    return asked
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        ["127.0.0.1"],
+        ["192.168.0.10"],
+        ["10.0.0.5"],
+        ["169.254.169.254"],
+        ["::1"],
+        ["93.184.216.34", "10.0.0.5"],
+    ],
+)
+def test_private_address_is_blocked_before_connecting(monkeypatch, answers):
+    fakeDns(monkeypatch, {"news.example.com": answers})
+    connected = []
+    monkeypatch.setattr(
+        page.socket, "create_connection", lambda *args, **kwargs: connected.append(args)
+    )
+    with pytest.raises(page.BlockedAddressError):
+        page.PublicOnlyBackend().connect_tcp("news.example.com", 443)
+    assert connected == []
+
+
+def test_connects_to_the_checked_ip(monkeypatch):
+    # 검사에 쓴 DNS 답 그대로 연결한다. DNS는 한 번만 물으므로 그 사이 답이 바뀔 틈이 없다.
+    asked = fakeDns(monkeypatch, {"news.example.com": ["93.184.216.34"]})
+    connected = []
+
+    def record(address, *args, **kwargs):
+        connected.append(address)
+        raise OSError("여기서 멈춤")
+
+    monkeypatch.setattr(page.socket, "create_connection", record)
+    with pytest.raises(httpcore.ConnectError):
+        page.PublicOnlyBackend().connect_tcp("news.example.com", 443)
+    assert connected == [("93.184.216.34", 443)]
+    assert asked == ["news.example.com"]
+
+
+def test_unknown_host_is_blocked(monkeypatch):
+    def fail(*args, **kwargs):
+        raise page.socket.gaierror("없음")
+
+    monkeypatch.setattr(page.socket, "getaddrinfo", fail)
+    with pytest.raises(page.BlockedAddressError):
+        page.resolvePublicAddress("nope.invalid", 443)
+
+
+def test_client_uses_public_only_backend():
+    client = page.makeClient()
+    assert isinstance(client._transport._pool._network_backend, page.PublicOnlyBackend)
+    assert client.trust_env is False
+
+
+def test_localhost_page_is_blocked_for_real():
+    # 실제 DNS로 localhost를 조회해 막히는지. 연결은 하지 않는다.
+    assert page.readPageMeta("http://localhost:8000/health") == {
+        "image_url": None,
+        "summary": None,
+        "published_at": None,
+    }
