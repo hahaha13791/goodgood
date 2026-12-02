@@ -1,6 +1,6 @@
 """수집 한 번: 트렌드 RSS(해외 키워드 제외) → 모자라면 네이버로 채우기 → 새 기사만 페이지 읽기(사진·요약·시각) → DB 저장 → collect_runs 기록.
 
-스케줄러가 COLLECT_INTERVAL_MIN마다 collectOnce를 부른다(연결은 #102).
+server.scheduler가 COLLECT_INTERVAL_MIN마다 collectOnce를 부른다.
 """
 
 import logging

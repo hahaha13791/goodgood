@@ -3,7 +3,7 @@
 돌려받은 frame_dir에 프레임 6장이 있으면 ready로 저장해 /next에 나가게 한다. 없으면 시도 횟수를
 올려 다음에 다시 부르고, GENERATE_MAX_ATTEMPTS번째에도 안 되면 failed로 둔다.
 
-C와의 약속상 generate()는 한 번에 한 건만 부른다. 스케줄러가 이 작업을 하나씩만 돌린다(연결은 #102).
+C와의 약속상 generate()는 한 번에 한 건만 부른다. server.scheduler가 이 작업을 하나씩만 돌린다.
 """
 
 import json
