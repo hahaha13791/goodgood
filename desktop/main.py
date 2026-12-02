@@ -34,7 +34,7 @@ def main() -> int:
         framesDir = _MOCK_DIR / "frames" / Path(article.frames_url).name
     app = QApplication([sys.argv[0], *qtArgs])
     settings = loadSettings()
-    window = MainWindow()
+    window = MainWindow(settings)
     tray = SystemTray(app, window)
     tray.start()
     hotkey = HotkeyManager(app, settings.toggle_hotkey, window.toggleOverlay)

@@ -10,6 +10,8 @@ from PySide6.QtWidgets import QApplication, QMainWindow
 from desktop.animations.frames import loadFrames
 from desktop.animations.presentation import OverlayPresentation
 from desktop.overlay_window import OverlayWindow
+from desktop.settings.settings_dialog import SettingsDialog
+from desktop.settings.settings_store import CONFIG_PATH, DEFAULT_SETTINGS, AppSettings, saveSettings
 from desktop.system.do_not_disturb import DoNotDisturbState
 from desktop.widgets.news_card import NewsCard, openArticle
 from desktop.widgets.news_hover import NewsHover
@@ -25,11 +27,16 @@ class MainWindow(QMainWindow):
 
     overlayControlsChanged = Signal()
 
-    def __init__(self) -> None:
+    def __init__(
+        self, settings: AppSettings = DEFAULT_SETTINGS, *, configPath: Path = CONFIG_PATH
+    ) -> None:
         """메인 창을 초기화하고 숨겨진 오버레이를 준비한다."""
         super().__init__()
         self.setWindowTitle(WINDOW_TITLE)
         self.resize(*WINDOW_SIZE)
+        self._appSettings = settings
+        self._configPath = configPath
+        self._settingsDialog: SettingsDialog | None = None
         self._closeToTray = False
         self._dnd = DoNotDisturbState()
         self._hasPendingInitialOverlay = False
@@ -43,10 +50,32 @@ class MainWindow(QMainWindow):
         self._newsCard.openRequested.connect(self._openCurrentArticle)
         self._newsHover = NewsHover(self._overlayWindow, self._newsCard, self)
         self._newsHover.hoverChanged.connect(self._setHoverPaused)
+        if not settings.show_over_other_windows:
+            self._setShowOverOtherWindows(False)
 
         app = QApplication.instance()
         assert app is not None
         app.aboutToQuit.connect(self._closeOverlay)
+        app.aboutToQuit.connect(self._closeSettingsDialog)
+
+    @property
+    def appSettings(self) -> AppSettings:
+        """저장에 성공해 현재 앱에 적용된 설정을 반환한다."""
+        return self._appSettings
+
+    @Slot()
+    def showSettings(self) -> None:
+        """메인 창이 숨겨져 있어도 설정 팝업을 하나만 연다."""
+        if self._settingsDialog is None:
+            dialog = SettingsDialog(self._appSettings)
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            dialog.settingsRequested.connect(self._saveAppSettings)
+            dialog.finished.connect(self._clearSettingsDialog)
+            self._settingsDialog = dialog
+
+        self._settingsDialog.showNormal()
+        self._settingsDialog.raise_()
+        self._settingsDialog.activateWindow()
 
     @property
     def overlayWindow(self) -> OverlayWindow:
@@ -60,7 +89,11 @@ class MainWindow(QMainWindow):
 
     def canShowOverlay(self) -> bool:
         """트레이에서 오버레이 표시를 선택할 수 있는지 반환한다."""
-        return self._dnd.canShowOverlay() and not self._overlayWindow.isVisible()
+        return (
+            self._appSettings.display_enabled
+            and self._dnd.canShowOverlay()
+            and not self._overlayWindow.isVisible()
+        )
 
     def canHideOverlay(self) -> bool:
         """현재 오버레이나 자동 복구 대기 상태를 숨길 수 있는지 반환한다."""
@@ -72,6 +105,8 @@ class MainWindow(QMainWindow):
 
     def showInitialOverlay(self) -> None:
         """개발용 첫 표시를 요청하고 전체화면이면 해제까지 기다린다."""
+        if not self._appSettings.display_enabled:
+            return
         if self._dnd.isFullscreen():
             self._hasPendingInitialOverlay = True
             self.overlayControlsChanged.emit()
@@ -132,7 +167,7 @@ class MainWindow(QMainWindow):
 
     def updateNewsImage(self, imagePath: str | Path) -> bool:
         """GUI 스레드에서 이미지를 적용하면 True, 일시정지 중이면 False를 반환한다."""
-        if self.isNewsDisplayPaused():
+        if not self._appSettings.display_enabled or self.isNewsDisplayPaused():
             return False
         self._overlayWindow.setImage(imagePath)
         self._presentation.useStaticImage()
@@ -142,7 +177,7 @@ class MainWindow(QMainWindow):
 
     def updateNewsFrames(self, directory: str | Path, article: NextItem | None = None) -> bool:
         """유효한 프레임 세트를 적용하고 읽기 실패 시 기존 표시를 유지한다."""
-        if self.isNewsDisplayPaused():
+        if not self._appSettings.display_enabled or self.isNewsDisplayPaused():
             return False
         try:
             frames = loadFrames(directory)
@@ -165,7 +200,56 @@ class MainWindow(QMainWindow):
         """메인 창을 숨기고 트레이가 꺼져 있으면 오버레이도 닫는다."""
         super().closeEvent(event)
         if event.isAccepted() and not self._closeToTray:
+            self._closeSettingsDialog()
             self._closeOverlay()
+
+    @Slot(object)
+    def _saveAppSettings(self, settings: AppSettings) -> None:
+        """파일 저장에 성공한 설정을 적용하고 팝업을 닫는다."""
+        dialog = self._settingsDialog
+        if dialog is None:
+            return
+        try:
+            saveSettings(settings, self._configPath)
+        except (OSError, ValueError) as error:
+            _LOGGER.warning("데스크톱 설정을 저장하지 못했습니다: %s", error)
+            dialog.showSaveError()
+            return
+
+        previousSettings = self._appSettings
+        self._appSettings = settings
+        if previousSettings.display_enabled and not settings.display_enabled:
+            self.hideOverlay()
+        if previousSettings.show_over_other_windows != settings.show_over_other_windows:
+            self._setShowOverOtherWindows(settings.show_over_other_windows)
+        self.overlayControlsChanged.emit()
+        dialog.accept()
+
+    def _setShowOverOtherWindows(self, isAboveOthers: bool) -> None:
+        """이미지와 카드의 최상위 표시를 바꾸면서 기존 창 위치와 표시 상태를 유지한다."""
+        # Qt의 창 재배치 과정에서 생기는 일시적 숨김은 카드 닫기로 처리하지 않는다.
+        self._overlayWindow.removeEventFilter(self._newsHover)
+        try:
+            for window in (self._overlayWindow, self._newsCard):
+                isVisible = window.isVisible()
+                position = window.pos()
+                window.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, isAboveOthers)
+                window.move(position)
+                if isVisible:
+                    window.show()
+        finally:
+            self._overlayWindow.installEventFilter(self._newsHover)
+
+    @Slot()
+    def _clearSettingsDialog(self) -> None:
+        """닫힌 팝업의 참조를 해제해 다음 열기에서 최신 값을 읽도록 한다."""
+        self._settingsDialog = None
+
+    @Slot()
+    def _closeSettingsDialog(self) -> None:
+        """앱이 종료될 때 열려 있는 설정 팝업을 닫는다."""
+        if self._settingsDialog is not None:
+            self._settingsDialog.reject()
 
     @Slot()
     def _closeOverlay(self) -> None:
