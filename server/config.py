@@ -25,3 +25,4 @@ HTTP_TIMEOUT_SEC = 10  # 수집 HTTP 요청 하나의 제한 시간
 NAVER_NEWS_URL = "https://naverapihub.apigw.ntruss.com/search/v1/news"
 NAVER_MIN_INTERVAL_SEC = 0.05  # 키 하나당 초당 호출 한도(50rps)를 넘지 않게 호출 사이에 두는 간격
 NAVER_DISPLAY = 10  # 키워드 하나로 검색해 볼 네이버 기사 수 (주소 맞추기·부족분 채우기에 씀)
+OG_PAGE_MAX_BYTES = 512 * 1024  # og:image는 <head>에 있어서 기사 페이지는 앞부분만 읽는다
