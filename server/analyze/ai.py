@@ -81,7 +81,7 @@ def defaultResult() -> dict:
 
 
 def requestBatch(articles: list[dict], key: str) -> dict[int, dict]:
-    """기사 묶음 하나를 보내 {기사 번호: AI 결과}로. 실패하면 예외를 그대로 올린다."""
+    """기사 묶음 하나를 보내 {기사 번호: AI 결과}로. 번호가 확실한 항목만 담고, 호출 실패는 예외로 올린다."""
     # 16자 id는 AI가 틀리게 옮겨 적을 수 있어서 짧은 번호로 보낸다.
     lines = [
         json.dumps(
@@ -104,7 +104,19 @@ def requestBatch(articles: list[dict], key: str) -> dict[int, dict]:
     )
     response.raise_for_status()
     content = response.json()["choices"][0]["message"]["content"]
-    return {item["n"]: item for item in json.loads(content)["results"]}
+    items = json.loads(content)["results"]
+    if not isinstance(items, list):
+        raise TypeError("results가 목록이 아님")
+    numbers = [item.get("n") if isinstance(item, dict) else None for item in items]
+    # 주의: True == 1이라 겹침은 진짜 정수끼리만 센다.
+    intNumbers = [n for n in numbers if type(n) is int]
+    # 번호가 없거나, 정수가 아니거나(True는 1과 같은 키가 됨), 범위 밖이거나, 겹치면 어느 기사 것인지
+    # 확실하지 않아 버린다. 그 기사만 다시 보내고 나머지 항목은 살린다.
+    return {
+        n: item
+        for item, n in zip(items, numbers, strict=True)
+        if type(n) is int and 0 <= n < len(articles) and intNumbers.count(n) == 1
+    }
 
 
 def cleanAnswer(articleId: str, answer: object) -> dict | None:

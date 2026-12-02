@@ -108,6 +108,36 @@ def test_only_missing_answers_are_retried(monkeypatch):
     assert results[article(1)["id"]]["object_en"] == "chip"
 
 
+@pytest.mark.parametrize(
+    "first",
+    [
+        [answer(0), {k: v for k, v in answer(1).items() if k != "n"}],
+        [answer(0), answer(True, importance=1)],
+        [answer(0), answer(1, importance=1), answer(1, importance=5)],
+        [answer(0), answer(2), answer(-1), answer(1.0)],
+        [answer(0), "text", answer("1")],
+    ],
+)
+def test_only_unclear_numbers_are_retried(monkeypatch, first):
+    replies = iter([reply(first), reply([answer(0, importance=4)])])
+    requests = useAi(monkeypatch, lambda r: next(replies))
+    results = ai.analyzeArticles([article(0), article(1)])
+    retried = json.loads(requests[2].content)["messages"][1]["content"]
+    assert article(0)["title"] not in retried
+    assert article(1)["title"] in retried
+    assert results[article(0)["id"]]["importance"] == 4
+    assert results[article(1)["id"]]["importance"] == 4
+
+
+def test_true_does_not_overwrite_number_one(monkeypatch):
+    useAi(
+        monkeypatch,
+        lambda r: reply([answer(0), answer(1, importance=5), answer(True, importance=1)]),
+    )
+    results = ai.analyzeArticles([article(0), article(1)])
+    assert results[article(1)["id"]]["importance"] == 5
+
+
 def test_success_is_not_retried(monkeypatch):
     requests = useAi(monkeypatch, lambda r: reply([answer(0)]))
     ai.analyzeArticles([article(0)])
