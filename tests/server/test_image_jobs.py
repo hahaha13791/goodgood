@@ -1,17 +1,22 @@
-"""server.services.image_jobs: analyzed 기사 한 건을 골라 generate()를 부른다. generate는 가짜로 바꾼다."""
+"""server.services.image_jobs: analyzed 기사 한 건을 골라 generate()를 부르고 결과를 저장한다.
+
+generate는 가짜로 바꾸고, 프레임 폴더는 임시 폴더를 쓴다.
+"""
 
 from datetime import datetime, timedelta
 
 import pytest
 
 from server import db
-from server.config import FRESH_HOURS
+from server.config import FRESH_HOURS, GENERATE_MAX_ATTEMPTS
+from server.selector import pickNext
 from server.services import image_jobs
-from shared.schemas import PipelineInput
+from shared.schemas import FrameMeta, PipelineInput
 
 NOW = datetime(2026, 12, 2, 10, 0, tzinfo=db.KST)
 FRESH = db.toDbTime(NOW - timedelta(hours=1))
 STALE = db.toDbTime(NOW - timedelta(hours=FRESH_HOURS + 1))
+TOP_ID = f"{1:016x}"  # analyzed 중 중요도가 가장 높고 24시간 안에 모은 기사
 
 
 @pytest.fixture
@@ -45,39 +50,94 @@ def connection(tmp_path):
     return connection
 
 
-def attempts(connection, articleId: str) -> int:
-    row = connection.execute("SELECT generate_attempts FROM articles WHERE id = ?", (articleId,))
-    return row.fetchone()[0]
+@pytest.fixture
+def framesDir(tmp_path, monkeypatch):
+    monkeypatch.setattr(image_jobs, "FRAMES_DIR", tmp_path / "frames")
+    return tmp_path / "frames"
 
 
-def test_picks_most_important_fresh_analyzed(connection, monkeypatch):
-    sent = []
-    monkeypatch.setattr(image_jobs, "generate", sent.append)
-    assert image_jobs.generateNext(connection, NOW) == f"{1:016x}"
-    assert len(sent) == 1
-    assert isinstance(sent[0], PipelineInput)
-    assert sent[0].id == f"{1:016x}"
-    assert sent[0].object_candidates == ["snow"]
-    assert sent[0].image_url == "shared/mock/photos/snowman.jpg"
+def fakeGenerate(framesDir, frameCount: int = 6, resultId: str | None = None):
+    """frame_00.png부터 frameCount장을 만들고 FrameMeta를 돌려주는 가짜 generate."""
+
+    def fake(pipelineInput: PipelineInput) -> FrameMeta:
+        fake.sent.append(pipelineInput)
+        folder = framesDir / pipelineInput.id
+        folder.mkdir(parents=True, exist_ok=True)
+        for i in range(frameCount):
+            (folder / f"frame_{i:02d}.png").write_bytes(b"png")
+        return FrameMeta(
+            id=resultId or pipelineInput.id,
+            category=pipelineInput.category,
+            frame_dir=f"generated/frames/{pipelineInput.id}",
+        )
+
+    fake.sent = []
+    return fake
 
 
-def test_exception_is_counted_and_does_not_raise(connection, monkeypatch):
-    def broken(pipelineInput):
+def brokenGenerate(framesDir):
+    """예외를 내는 가짜 generate."""
+
+    def broken(pipelineInput: PipelineInput) -> FrameMeta:
         raise RuntimeError("C 오류")
 
-    monkeypatch.setattr(image_jobs, "generate", broken)
-    assert image_jobs.generateNext(connection, NOW) == f"{1:016x}"
-    assert attempts(connection, f"{1:016x}") == 1
+    return broken
 
 
-def test_bad_row_is_counted_and_does_not_raise(connection, monkeypatch):
+def article(connection, articleId: str = TOP_ID) -> dict:
+    return dict(connection.execute("SELECT * FROM articles WHERE id = ?", (articleId,)).fetchone())
+
+
+def test_picks_most_important_fresh_analyzed(connection, framesDir, monkeypatch):
+    fake = fakeGenerate(framesDir)
+    monkeypatch.setattr(image_jobs, "generate", fake)
+    assert image_jobs.generateNext(connection, NOW) == TOP_ID
+    assert len(fake.sent) == 1
+    assert isinstance(fake.sent[0], PipelineInput)
+    assert fake.sent[0].id == TOP_ID
+    assert fake.sent[0].object_candidates == ["snow"]
+    assert fake.sent[0].image_url == "shared/mock/photos/snowman.jpg"
+
+
+def test_six_frames_make_article_ready_for_next(connection, framesDir, monkeypatch):
+    monkeypatch.setattr(image_jobs, "generate", fakeGenerate(framesDir))
+    assert pickNext(connection, NOW) is None
+    image_jobs.generateNext(connection, NOW)
+    saved = article(connection)
+    assert saved["status"] == "ready"
+    assert saved["frame_dir"] == f"generated/frames/{TOP_ID}"
+    assert saved["generated_at"] == db.toDbTime(NOW)
+    assert pickNext(connection, NOW).frames_url == f"/frames/{TOP_ID}/"
+
+
+@pytest.mark.parametrize(
+    "makeFake",
+    [
+        lambda framesDir: fakeGenerate(framesDir, frameCount=5),
+        lambda framesDir: fakeGenerate(framesDir, resultId=f"{0:016x}"),
+        brokenGenerate,
+    ],
+    ids=["missing_frame", "other_id", "exception"],
+)
+def test_failure_is_retried_then_failed(connection, framesDir, monkeypatch, makeFake):
+    monkeypatch.setattr(image_jobs, "generate", makeFake(framesDir))
+    for attempt in range(1, GENERATE_MAX_ATTEMPTS):
+        assert image_jobs.generateNext(connection, NOW) == TOP_ID
+        assert article(connection)["generate_attempts"] == attempt
+        assert article(connection)["status"] == "analyzed"
+    image_jobs.generateNext(connection, NOW)
+    assert article(connection)["generate_attempts"] == GENERATE_MAX_ATTEMPTS
+    assert article(connection)["status"] == "failed"
+    assert article(connection)["frame_dir"] is None
+    assert pickNext(connection, NOW) is None
+
+
+def test_bad_row_is_counted_and_does_not_raise(connection, framesDir, monkeypatch):
     with connection:
-        connection.execute(
-            "UPDATE articles SET object_en = 'Not Valid!' WHERE id = ?", (f"{1:016x}",)
-        )
-    monkeypatch.setattr(image_jobs, "generate", lambda pipelineInput: None)
-    assert image_jobs.generateNext(connection, NOW) == f"{1:016x}"
-    assert attempts(connection, f"{1:016x}") == 1
+        connection.execute("UPDATE articles SET object_en = 'Not Valid!' WHERE id = ?", (TOP_ID,))
+    monkeypatch.setattr(image_jobs, "generate", fakeGenerate(framesDir))
+    assert image_jobs.generateNext(connection, NOW) == TOP_ID
+    assert article(connection)["generate_attempts"] == 1
 
 
 def test_nothing_to_generate(connection, monkeypatch):

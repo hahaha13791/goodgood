@@ -52,3 +52,6 @@ AI_DEFAULT_IMPORTANCE = (
 HIDE_IMPORTANCE_MAX = (
     2  # 중요도가 이 값 이하인 기사는 hidden으로 두어 그림도 만들지 않고 앱에도 보내지 않는다
 )
+
+# C 호출. 프레임을 못 받은 기사는 이만큼 시도하고 failed로 둔다.
+GENERATE_MAX_ATTEMPTS = 3

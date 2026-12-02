@@ -1,5 +1,8 @@
 """C 호출 한 번: analyzed 기사 중 중요도가 가장 높은 한 건을 image_pipeline.generate()에 넘긴다.
 
+돌려받은 frame_dir에 프레임 6장이 있으면 ready로 저장해 /next에 나가게 한다. 없으면 시도 횟수를
+올려 다음에 다시 부르고, GENERATE_MAX_ATTEMPTS번째에도 안 되면 failed로 둔다.
+
 C와의 약속상 generate()는 한 번에 한 건만 부른다. 스케줄러가 이 작업을 하나씩만 돌린다(연결은 #102).
 """
 
@@ -9,9 +12,11 @@ import sqlite3
 from datetime import datetime, timedelta
 
 from image_pipeline import generate
-from server.config import FRESH_HOURS
+from server.config import FRESH_HOURS, GENERATE_MAX_ATTEMPTS
 from server.db import KST, toDbTime
-from shared.schemas import PipelineInput
+from shared.config import FRAMES_DIR
+from shared.schemas import FrameMeta, PipelineInput
+from shared.schemas.frames import FRAMES_PREFIX
 
 logger = logging.getLogger(__name__)
 
@@ -22,9 +27,15 @@ WHERE status = 'analyzed' AND collected_at >= :fresh_since
 ORDER BY importance DESC, collected_at DESC
 LIMIT 1
 """
-ATTEMPT_SQL = """
-UPDATE articles SET generate_attempts = generate_attempts + 1
+READY_SQL = """
+UPDATE articles SET status = 'ready', frame_dir = ?, generated_at = ?
 WHERE id = ? AND status = 'analyzed'
+"""
+ATTEMPT_SQL = """
+UPDATE articles
+SET generate_attempts = generate_attempts + 1,
+    status = CASE WHEN generate_attempts + 1 >= :max_attempts THEN 'failed' ELSE status END
+WHERE id = :id AND status = 'analyzed'
 """
 
 
@@ -40,6 +51,13 @@ def toPipelineInput(row: sqlite3.Row) -> PipelineInput:
     )
 
 
+def hasFrames(meta: FrameMeta) -> bool:
+    """frame_dir에 frame_00.png~frame_05.png가 모두 있는지 본다."""
+    # 주의: API(/frames)가 FRAMES_DIR 기준으로 내보내므로 같은 기준으로 찾는다.
+    frameDir = FRAMES_DIR / meta.frame_dir.removeprefix(FRAMES_PREFIX)
+    return all((frameDir / name).is_file() for name in meta.frameNames())
+
+
 def generateNext(connection: sqlite3.Connection, now: datetime | None = None) -> str | None:
     """기사 한 건의 그림을 만든다. 처리한 기사 id를 돌려주고, 고를 기사가 없으면 None."""
     now = now or datetime.now(KST)
@@ -49,10 +67,19 @@ def generateNext(connection: sqlite3.Connection, now: datetime | None = None) ->
         return None
     articleId = row["id"]
     try:
-        generate(toPipelineInput(row))
+        meta = generate(toPipelineInput(row))
+        # 다른 기사의 결과를 받으면 이 기사의 그림이라고 믿을 수 없다.
+        isReady = meta.id == articleId and hasFrames(meta)
     except Exception:
         # 기사 한 건의 오류로 워커가 멈추면 뒤 기사들도 그림을 못 받는다. 시도로 세고 넘어간다.
         logger.exception("%s 그림 생성 실패", articleId)
-        with connection:
-            connection.execute(ATTEMPT_SQL, (articleId,))
+        isReady = False
+    with connection:
+        if isReady:
+            connection.execute(READY_SQL, (meta.frame_dir, toDbTime(now), articleId))
+        else:
+            logger.warning("%s 프레임을 받지 못함", articleId)
+            connection.execute(
+                ATTEMPT_SQL, {"id": articleId, "max_attempts": GENERATE_MAX_ATTEMPTS}
+            )
     return articleId
