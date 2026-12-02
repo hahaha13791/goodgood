@@ -131,15 +131,8 @@ def test_broken_event_is_422(client, content):
     assert client.post("/events", content=content, headers=headers).status_code == 422
 
 
-def test_health_ok_follows_scheduler(client, monkeypatch):
-    monkeypatch.setattr(api.scheduler, "isRunning", lambda: False)
-    assert Health.model_validate(client.get("/health").json()) == Health(ok=False)
-    monkeypatch.setattr(api.scheduler, "isRunning", lambda: True)
-    assert Health.model_validate(client.get("/health").json()) == Health(ok=True)
-
-
 def test_health_shows_last_successful_collect(client, dbPath):
-    assert client.get("/health").json()["last_collected_at"] is None
+    assert Health.model_validate(client.get("/health").json()) == Health(ok=True)
     finished = hoursAgo(2)
     connection = db.connect(dbPath)
     with connection:

@@ -69,5 +69,5 @@ def stopJobs() -> None:
 
 
 def isRunning() -> bool:
-    """스케줄러가 돌고 있는지. /health의 ok에 쓴다."""
+    """스케줄러가 돌고 있는지. /health에 내보낼 값이다(#134)."""
     return _scheduler is not None and _scheduler.running

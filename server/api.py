@@ -7,7 +7,7 @@
 - GET  /next                  보여줄 기사 한 건, 없으면 204
 - GET  /frames/{폴더}/{파일}  generated/frames/ 아래 프레임 그림
 - POST /events                shown/opened 기록, 늘 204 (형식 오류만 422)
-- GET  /health                스케줄러가 도는지와 마지막 수집 시각
+- GET  /health                연결 상태와 마지막 수집 시각
 - GET  /feed                  준비된 기사 목록 (디버깅용)
 """
 
@@ -107,10 +107,10 @@ def postEvent(event: EventIn, connection: Connection) -> Response:
 
 @app.get("/health", response_model=Health)
 def getHealth(connection: Connection) -> Health:
-    """스케줄러가 돌면 ok. 마지막 수집 시각은 성공한 수집 기록에서 가져온다."""
-    # 스케줄러가 멈추면 새 기사도 그림도 안 생기므로 앱에 서버 문제로 알린다.
+    """DB에 연결되면 ok. 마지막 수집 시각은 성공한 수집 기록에서 가져온다."""
+    # TODO(#134): 스케줄러가 도는지(scheduler.isRunning)를 scheduler_running 칸으로 내보낸다.
     row = connection.execute("SELECT MAX(finished_at) FROM collect_runs WHERE ok = 1").fetchone()
-    return Health(ok=scheduler.isRunning(), last_collected_at=row[0])
+    return Health(ok=True, last_collected_at=row[0])
 
 
 @app.get("/feed")

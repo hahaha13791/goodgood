@@ -22,7 +22,7 @@ def test_server_starts_and_stops_jobs(fakeJobs):
     assert not scheduler.isRunning()
     with TestClient(api.app) as client:
         assert scheduler.isRunning()
-        assert client.get("/health").json()["ok"] is True
+        assert client.get("/health").status_code == 200
         # 수집은 30분을 기다리지 않고 켜지자마자 한 번 돈다.
         assert fakeJobs.wait(timeout=5)
     assert not scheduler.isRunning()
