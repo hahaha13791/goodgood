@@ -16,6 +16,9 @@ def test_parse_sample():
         ("첫눈", 1, "https://news.example.com/snow/1"),
         ("첫눈", 1, "https://news.example.com/snow/2"),
         ("반도체 수출", 2, "https://news.example.com/chip/1"),
+        # aws(3위)는 외국어 기사만 있어 빠지고, 한국어 기사가 하나라도 있는 키워드는 남는다
+        ("섞인 키워드", 4, "https://news.example.com/mix/1"),
+        ("섞인 키워드", 4, "https://news.example.com/mix/2"),
     ]
     assert articles[0] == {
         "keyword": "첫눈",
@@ -53,4 +56,12 @@ def test_fetch_success(monkeypatch):
         transport=httpx.MockTransport(lambda r: httpx.Response(200, content=SAMPLE))
     )
     monkeypatch.setattr(trends.httpx, "get", lambda url, **kwargs: client.get(url))
-    assert len(trends.fetchTrends()) == 3
+    assert len(trends.fetchTrends()) == 5
+
+
+@pytest.mark.parametrize(
+    ("text", "ratio"),
+    [("서울 첫눈", 1.0), ("AWS 발표", 0.4), ("LeBron dunk", 0.0), ("", 0.0)],
+)
+def test_hangul_ratio(text, ratio):
+    assert trends.hangulRatio(text) == ratio

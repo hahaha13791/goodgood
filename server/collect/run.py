@@ -1,4 +1,4 @@
-"""수집 한 번: 트렌드 RSS → 네이버 보강 → 새 기사만 페이지 읽기(사진·요약·시각) → DB 저장 → collect_runs 기록.
+"""수집 한 번: 트렌드 RSS(해외 키워드 제외) → 모자라면 네이버로 채우기 → 새 기사만 페이지 읽기(사진·요약·시각) → DB 저장 → collect_runs 기록.
 
 스케줄러가 COLLECT_INTERVAL_MIN마다 collectOnce를 부른다(연결은 #102).
 """
@@ -7,7 +7,7 @@ import logging
 import sqlite3
 from datetime import datetime
 
-from server.collect.naver import enrichArticles
+from server.collect.naver import fillArticles
 from server.collect.normalize import articleId
 from server.collect.page import fillFromPage
 from server.collect.trends import fetchTrends
@@ -37,7 +37,7 @@ def collectOnce(connection: sqlite3.Connection) -> int:
     fetched = inserted = 0
     error = None
     try:
-        articles = enrichArticles(fetchTrends())
+        articles = fillArticles(fetchTrends())
         fetched = len(articles)
         if not articles:
             raise RuntimeError("가져온 기사 0건")

@@ -4,21 +4,35 @@
 """
 
 import logging
+import re
 import xml.etree.ElementTree as ET
 
 import httpx
 
-from server.config import ARTICLES_PER_KEYWORD, HTTP_TIMEOUT_SEC, TOP_KEYWORDS, TRENDS_RSS_URL
+from server.config import (
+    ARTICLES_PER_KEYWORD,
+    HANGUL_MIN_RATIO,
+    HTTP_TIMEOUT_SEC,
+    TOP_KEYWORDS,
+    TRENDS_RSS_URL,
+)
 
 logger = logging.getLogger(__name__)
 
 HT = "{https://trends.google.com/trending/rss}"
 
 
+def hangulRatio(text: str) -> float:
+    """공백을 뺀 글자 중 한글 비율."""
+    letters = re.sub(r"\s", "", text)
+    return len(re.findall("[가-힣]", letters)) / len(letters) if letters else 0.0
+
+
 def parseTrends(xmlText: bytes) -> list[dict]:
     """RSS 본문에서 기사 목록을 뽑는다. 키는 articles 표 칸 이름과 같다.
 
     trend_rank는 RSS 안 순서(1부터). URL이나 제목이 없는 기사는 건너뛴다.
+    기사 제목이 모두 외국어인 키워드는 한국 뉴스가 아니라고 보고 버린다(한국에 사는 외국인·해외 팬 검색).
     """
     articles = []
     items = ET.fromstring(xmlText).iter("item")
@@ -31,6 +45,10 @@ def parseTrends(xmlText: bytes) -> list[dict]:
             for news in item.findall(f"{HT}news_item")
             if news.findtext(f"{HT}news_item_url") and news.findtext(f"{HT}news_item_title")
         ]
+        titles = [news.findtext(f"{HT}news_item_title") for news in newsItems]
+        if titles and all(hangulRatio(title) < HANGUL_MIN_RATIO for title in titles):
+            logger.info("외국어 기사만 있어 버린 키워드: %s", keyword)
+            continue
         for news in newsItems[:ARTICLES_PER_KEYWORD]:
             articles.append(
                 {

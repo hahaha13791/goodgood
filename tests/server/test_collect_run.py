@@ -46,7 +46,7 @@ def fake(monkeypatch):
         ]
 
     monkeypatch.setattr(run, "fetchTrends", lambda: list(ARTICLES))
-    monkeypatch.setattr(run, "enrichArticles", lambda articles: articles)
+    monkeypatch.setattr(run, "fillArticles", lambda articles: articles)
     monkeypatch.setattr(run, "fillFromPage", fillFromPage)
     return imageAsked
 
@@ -87,7 +87,7 @@ def test_failure_is_recorded_not_raised(connection, monkeypatch):
 
 def test_zero_articles_is_failure(connection, monkeypatch):
     monkeypatch.setattr(run, "fetchTrends", list)
-    monkeypatch.setattr(run, "enrichArticles", lambda articles: articles)
+    monkeypatch.setattr(run, "fillArticles", lambda articles: articles)
     run.collectOnce(connection)
     assert lastRun(connection)["ok"] == 0
     assert lastRun(connection)["error"] == "가져온 기사 0건"

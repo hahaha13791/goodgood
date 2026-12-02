@@ -1,6 +1,8 @@
-"""네이버 뉴스 검색 API(NAVER API HUB)로 트렌드 기사의 요약과 발행 시각을 채운다.
+"""네이버 뉴스 검색 API(NAVER API HUB)로 모자란 기사 수를 채운다.
 
-키(.env의 NAVER_CLIENT_ID/SECRET, API HUB에서 발급)가 없거나 호출이 실패하면 보강 없이 그대로 넘긴다.
+해외 키워드를 버리고 나면 트렌드 기사가 COLLECT_TARGET보다 적어진다. 그 빈자리를 순위 높은 키워드부터
+네이버 기사로 채운다. 요약·발행 시각 보강은 하지 않는다(구글 기사와 언론사가 거의 겹치지 않아 기사 페이지에서 읽음).
+키(.env의 NAVER_CLIENT_ID/SECRET, API HUB에서 발급)가 없거나 호출이 실패하면 채우지 않고 그대로 넘긴다.
 """
 
 import html
@@ -13,9 +15,10 @@ import httpx
 
 from server.collect.normalize import articleId, parseTime
 from server.config import (
-    ARTICLES_PER_KEYWORD,
+    COLLECT_TARGET,
     HTTP_TIMEOUT_SEC,
     NAVER_DISPLAY,
+    NAVER_FILL_PER_KEYWORD,
     NAVER_MIN_INTERVAL_SEC,
     NAVER_NEWS_URL,
 )
@@ -69,38 +72,40 @@ def searchNaver(keyword: str) -> list[dict]:
     ]
 
 
-def enrichArticles(articles: list[dict]) -> list[dict]:
-    """트렌드 기사에 요약·발행 시각을 채우고, 키워드 기사가 모자라면 네이버 기사로 채운다.
+def fillArticles(articles: list[dict]) -> list[dict]:
+    """기사가 COLLECT_TARGET보다 적으면 순위 높은 키워드부터 네이버 기사를 NAVER_FILL_PER_KEYWORD건씩 더한다.
 
-    같은 기사인지는 정규화한 주소의 id로 맞춘다. 키가 없으면 받은 목록을 그대로 돌려준다.
+    이미 있는 기사(정규화한 주소의 id가 같음)는 더하지 않는다. 필요한 만큼만 검색해서 호출을 아낀다.
     """
-    if not os.getenv("NAVER_CLIENT_ID") or not os.getenv("NAVER_CLIENT_SECRET"):
-        logger.info("네이버 키가 없어 보강을 건너뜀")
+    shortage = COLLECT_TARGET - len(articles)
+    if shortage <= 0:
         return articles
-    result = []
-    keywords = dict.fromkeys(article["keyword"] for article in articles)
-    quotaLeft = True
-    for index, keyword in enumerate(keywords):
-        group = [article for article in articles if article["keyword"] == keyword]
-        found = {}
-        if quotaLeft:
-            if index:
-                time.sleep(NAVER_MIN_INTERVAL_SEC)
-            try:
-                found = {articleId(item["url"]): item for item in searchNaver(keyword)}
-            except QuotaExceededError:
-                logger.warning("네이버 호출 한도 초과, 이번 수집의 남은 보강을 건너뜀")
-                quotaLeft = False
-        for article in group:
-            match = found.pop(articleId(article["url"]), None)
-            if match:
-                article = {
-                    **article,
-                    "summary": match["summary"],
-                    "published_at": match["published_at"],
-                }
-            result.append(article)
-        extra = list(found.values())[: max(0, ARTICLES_PER_KEYWORD - len(group))]
-        base = {"keyword": keyword, "trend_rank": group[0]["trend_rank"], "source": None}
-        result.extend({**base, **item, "image_url": None} for item in extra)
+    if not os.getenv("NAVER_CLIENT_ID") or not os.getenv("NAVER_CLIENT_SECRET"):
+        logger.info("네이버 키가 없어 채우기를 건너뜀")
+        return articles
+    result = list(articles)
+    seen = {articleId(article["url"]) for article in articles}
+    ranks = dict(sorted({(a["trend_rank"], a["keyword"]) for a in articles}))
+    for index, (rank, keyword) in enumerate(ranks.items()):
+        if shortage <= 0:
+            break
+        if index:
+            time.sleep(NAVER_MIN_INTERVAL_SEC)
+        try:
+            found = searchNaver(keyword)
+        except QuotaExceededError:
+            logger.warning("네이버 호출 한도 초과, 이번 수집의 남은 채우기를 건너뜀")
+            break
+        added = 0
+        for item in found:
+            if added == min(NAVER_FILL_PER_KEYWORD, shortage):
+                break
+            if articleId(item["url"]) in seen:
+                continue
+            seen.add(articleId(item["url"]))
+            result.append(
+                {"keyword": keyword, "trend_rank": rank, "source": None, "image_url": None, **item}
+            )
+            added += 1
+        shortage -= added
     return result

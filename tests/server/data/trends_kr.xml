@@ -35,6 +35,28 @@
 			</ht:news_item>
 		</item>
 		<item>
+			<title>aws</title>
+			<ht:news_item>
+				<ht:news_item_title>AWS builds for more ambitious agents</ht:news_item_title>
+				<ht:news_item_url>https://news.example.com/aws/1</ht:news_item_url>
+			</ht:news_item>
+			<ht:news_item>
+				<ht:news_item_title>巴菲特 每日市场简报</ht:news_item_title>
+				<ht:news_item_url>https://news.example.com/aws/2</ht:news_item_url>
+			</ht:news_item>
+		</item>
+		<item>
+			<title>섞인 키워드</title>
+			<ht:news_item>
+				<ht:news_item_title>LeBron James dunk</ht:news_item_title>
+				<ht:news_item_url>https://news.example.com/mix/1</ht:news_item_url>
+			</ht:news_item>
+			<ht:news_item>
+				<ht:news_item_title>르브론 제임스, 덩크로 승리 이끌어</ht:news_item_title>
+				<ht:news_item_url>https://news.example.com/mix/2</ht:news_item_url>
+			</ht:news_item>
+		</item>
+		<item>
 			<title>기사 없는 키워드</title>
 		</item>
 	</channel>
