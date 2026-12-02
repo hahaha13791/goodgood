@@ -32,7 +32,8 @@ def parseTrends(xmlText: bytes) -> list[dict]:
     """RSS 본문에서 기사 목록을 뽑는다. 키는 articles 표 칸 이름과 같다.
 
     trend_rank는 RSS 안 순서(1부터). URL이나 제목이 없는 기사는 건너뛴다.
-    기사 제목이 모두 외국어인 키워드는 한국 뉴스가 아니라고 보고 버린다(한국에 사는 외국인·해외 팬 검색).
+    제목의 한글 비율이 낮은 기사는 한국 독자용이 아니라 빼고 남은 것에서 고른다.
+    한국어 기사가 하나도 없는 키워드는 통째로 빠진다(한국에 사는 외국인·해외 팬 검색).
     """
     articles = []
     items = ET.fromstring(xmlText).iter("item")
@@ -43,12 +44,11 @@ def parseTrends(xmlText: bytes) -> list[dict]:
         newsItems = [
             news
             for news in item.findall(f"{HT}news_item")
-            if news.findtext(f"{HT}news_item_url") and news.findtext(f"{HT}news_item_title")
+            if news.findtext(f"{HT}news_item_url")
+            and hangulRatio(news.findtext(f"{HT}news_item_title") or "") >= HANGUL_MIN_RATIO
         ]
-        titles = [news.findtext(f"{HT}news_item_title") for news in newsItems]
-        if titles and all(hangulRatio(title) < HANGUL_MIN_RATIO for title in titles):
-            logger.info("외국어 기사만 있어 버린 키워드: %s", keyword)
-            continue
+        if not newsItems and item.findall(f"{HT}news_item"):
+            logger.info("한국어 기사가 없어 버린 키워드: %s", keyword)
         for news in newsItems[:ARTICLES_PER_KEYWORD]:
             articles.append(
                 {

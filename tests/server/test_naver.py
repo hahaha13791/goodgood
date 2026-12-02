@@ -116,10 +116,23 @@ def test_fill_stops_at_target(monkeypatch):
 
 def test_fill_starts_from_top_rank_and_searches_only_needed(monkeypatch):
     requests = useNaver(monkeypatch, lambda request: httpx.Response(200, json=NAVER_JSON))
-    monkeypatch.setattr(naver, "COLLECT_TARGET", 4)
-    articles = naver.fillArticles([SECOND, TREND[0]])
+    full = [TREND[0], {**TREND[0], "url": "https://news.example.com/snow/9"}]
+    second = [SECOND, {**SECOND, "url": "https://news.example.com/chip/9"}]
+    monkeypatch.setattr(naver, "COLLECT_TARGET", 6)
+    articles = naver.fillArticles(second + full)
+    # 두 키워드 다 2건이라 순위 1위(첫눈)부터 얹고, 다 찼으니 반도체는 검색하지 않는다
     assert [request.url.params["query"] for request in requests] == ["첫눈"]
-    assert [a["keyword"] for a in articles[2:]] == ["첫눈", "첫눈"]
+    assert [a["keyword"] for a in articles[4:]] == ["첫눈", "첫눈"]
+
+
+def test_short_keyword_is_filled_first(monkeypatch):
+    requests = useNaver(monkeypatch, lambda request: httpx.Response(200, json=NAVER_JSON))
+    full = [TREND[0], {**TREND[0], "url": "https://news.example.com/snow/9"}]
+    monkeypatch.setattr(naver, "COLLECT_TARGET", 5)
+    articles = naver.fillArticles(full + [SECOND])
+    # 외국어 기사가 빠져 1건인 반도체(2위)를 순위가 낮아도 먼저 채우고, 남은 1건은 1위(첫눈)에 얹는다
+    assert [request.url.params["query"] for request in requests] == ["반도체", "첫눈"]
+    assert [a["keyword"] for a in articles[3:]] == ["반도체", "첫눈"]
 
 
 def test_no_key_skips(monkeypatch):
