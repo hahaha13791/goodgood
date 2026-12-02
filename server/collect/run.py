@@ -51,6 +51,7 @@ def collectOnce(connection: sqlite3.Connection) -> int:
         }
         newArticles = [{**a, "id": i} for i, a in rows.items() if i not in known]
         collectedAt = toDbTime(datetime.now(KST))
+        added = 0
         with connection:
             for article in fillFromPage(newArticles):
                 params = {
@@ -59,14 +60,24 @@ def collectOnce(connection: sqlite3.Connection) -> int:
                     **article,
                     "collected_at": collectedAt,
                 }
-                inserted += connection.execute(INSERT_SQL, params).rowcount
+                # 기사 한 건이 DB 조건(제목 없음 등)에 걸려도 그 기사만 빼고 나머지는 넣는다.
+                try:
+                    added += connection.execute(INSERT_SQL, params).rowcount
+                except sqlite3.Error:
+                    logger.exception("기사 저장 실패, 건너뜀: %s", article.get("url"))
+        # 커밋이 끝난 뒤에야 센다. 커밋이 실패해 롤백되면 실제로 들어간 기사는 0건이다.
+        inserted = added
     except Exception as exc:  # 주의: 수집 실패로 스케줄러·서버가 멈추면 안 되어서 모두 잡는다
         logger.exception("수집 실패")
         error = str(exc)
-    with connection:
-        connection.execute(
-            RUN_SQL,
-            (startedAt, toDbTime(datetime.now(KST)), error is None, fetched, inserted, error),
-        )
+    try:
+        with connection:
+            connection.execute(
+                RUN_SQL,
+                (startedAt, toDbTime(datetime.now(KST)), error is None, fetched, inserted, error),
+            )
+    except sqlite3.Error:
+        # 기록을 못 남겨도 수집한 기사는 이미 저장됐다. /health 시각만 갱신되지 않는다.
+        logger.exception("수집 기록 저장 실패")
     logger.info("수집 끝: 가져옴 %d, 새 기사 %d", fetched, inserted)
     return inserted
