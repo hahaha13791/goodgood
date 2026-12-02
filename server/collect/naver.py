@@ -14,9 +14,11 @@ from collections import Counter
 import httpx
 
 from server.collect.normalize import articleId, parseTime
+from server.collect.trends import hangulRatio
 from server.config import (
     ARTICLES_PER_KEYWORD,
     COLLECT_TARGET,
+    HANGUL_MIN_RATIO,
     HTTP_TIMEOUT_SEC,
     NAVER_DISPLAY,
     NAVER_FILL_PER_KEYWORD,
@@ -122,7 +124,8 @@ def fillArticles(articles: list[dict]) -> list[dict]:
         for item in found[keyword]:
             if added == min(want, shortage):
                 break
-            if articleId(item["url"]) in seen:
+            # 트렌드 기사와 같은 기준으로 외국어 기사는 채우지 않는다.
+            if articleId(item["url"]) in seen or hangulRatio(item["title"]) < HANGUL_MIN_RATIO:
                 continue
             seen.add(articleId(item["url"]))
             result.append(

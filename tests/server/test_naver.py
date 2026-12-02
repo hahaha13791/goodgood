@@ -198,3 +198,16 @@ def test_broken_items_are_skipped(monkeypatch):
 def test_items_not_list_is_empty(monkeypatch):
     useNaver(monkeypatch, lambda request: httpx.Response(200, json={"items": "x"}))
     assert naver.searchNaver("첫눈") == []
+
+
+def test_foreign_naver_articles_are_not_added(monkeypatch):
+    foreign = {
+        "items": [
+            {"title": "LeBron James dunk", "link": "https://news.example.com/en"},
+            {"title": "巴菲特 每日市场简报", "link": "https://news.example.com/zh"},
+            {"title": "<b>첫눈</b> 소식", "link": "https://news.example.com/ko"},
+        ]
+    }
+    useNaver(monkeypatch, lambda request: httpx.Response(200, json=foreign))
+    articles = naver.fillArticles(TREND)
+    assert [a["url"] for a in articles[1:]] == ["https://news.example.com/ko"]
