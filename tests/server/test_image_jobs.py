@@ -63,6 +63,7 @@ def fakeGenerate(
     resultId: str | None = None,
     size: int = FRAME_SIZE_PX,
     broken: bool = False,
+    mode: str = "RGBA",
 ):
     """frame_00.png부터 frameCount장을 만들고 FrameMeta를 돌려주는 가짜 generate."""
 
@@ -72,7 +73,7 @@ def fakeGenerate(
         folder.mkdir(parents=True, exist_ok=True)
         for i in range(frameCount):
             path = folder / f"frame_{i:02d}.png"
-            Image.new("RGBA", (size, size)).save(path)
+            Image.new(mode, (size, size)).save(path)
             if broken:
                 path.write_bytes(path.read_bytes()[:40])  # 중간에 잘린 PNG
         return FrameMeta(
@@ -127,9 +128,10 @@ def test_six_frames_make_article_ready_for_next(connection, framesDir, monkeypat
         lambda framesDir: fakeGenerate(framesDir, resultId=f"{0:016x}"),
         lambda framesDir: fakeGenerate(framesDir, size=128),
         lambda framesDir: fakeGenerate(framesDir, broken=True),
+        lambda framesDir: fakeGenerate(framesDir, mode="RGB"),
         brokenGenerate,
     ],
-    ids=["missing_frame", "other_id", "wrong_size", "broken_png", "exception"],
+    ids=["missing_frame", "other_id", "wrong_size", "broken_png", "no_alpha", "exception"],
 )
 def test_failure_is_retried_then_failed(connection, framesDir, monkeypatch, makeFake):
     monkeypatch.setattr(image_jobs, "generate", makeFake(framesDir))
@@ -161,3 +163,24 @@ def test_nothing_to_generate(connection, monkeypatch):
 
     monkeypatch.setattr(image_jobs, "generate", fail)
     assert image_jobs.generateNext(connection, NOW) is None
+
+
+def test_palette_png_with_transparency_is_ready(connection, framesDir, monkeypatch):
+    """팔레트 PNG도 투명색 정보가 있으면 A가 알파 채널로 읽는다."""
+
+    def paletteGenerate(pipelineInput: PipelineInput) -> FrameMeta:
+        folder = framesDir / pipelineInput.id
+        folder.mkdir(parents=True, exist_ok=True)
+        for i in range(6):
+            Image.new("P", (FRAME_SIZE_PX, FRAME_SIZE_PX)).save(
+                folder / f"frame_{i:02d}.png", transparency=0
+            )
+        return FrameMeta(
+            id=pipelineInput.id,
+            category=pipelineInput.category,
+            frame_dir=f"generated/frames/{pipelineInput.id}",
+        )
+
+    monkeypatch.setattr(image_jobs, "generate", paletteGenerate)
+    image_jobs.generateNext(connection, NOW)
+    assert article(connection)["status"] == "ready"

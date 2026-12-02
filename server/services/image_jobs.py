@@ -55,13 +55,16 @@ def toPipelineInput(row: sqlite3.Row) -> PipelineInput:
 
 
 def isPlayableFrame(path: Path) -> bool:
-    """앱이 재생할 수 있는 프레임인지 본다: 열리는 PNG이고 공통 규격(FRAME_SIZE_PX 정사각형)."""
+    """앱이 재생할 수 있는 프레임인지 본다: 열리는 투명 PNG이고 공통 규격(FRAME_SIZE_PX 정사각형)."""
     if not path.is_file():
         return False
     try:
         with Image.open(path) as image:
             image.verify()  # 잘린 파일·깨진 데이터를 여기서 걸러낸다
-            return image.format == "PNG" and image.size == (FRAME_SIZE_PX, FRAME_SIZE_PX)
+            # A 앱은 알파 채널이 없으면 재생을 거절한다. 팔레트 PNG는 투명색 정보가 있으면 된다.
+            hasAlpha = image.mode in ("RGBA", "LA", "PA") or "transparency" in image.info
+            isSquare = image.size == (FRAME_SIZE_PX, FRAME_SIZE_PX)
+            return image.format == "PNG" and isSquare and hasAlpha
     except Exception:
         # Pillow는 깨진 파일 종류에 따라 OSError 말고도 여러 예외를 낸다. 어느 쪽이든 못 쓰는 프레임이다.
         logger.warning("열 수 없는 프레임: %s", path)
