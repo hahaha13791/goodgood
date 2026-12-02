@@ -15,3 +15,22 @@ SCHEMA_VERSION = 1
 FRESH_HOURS = 24  # 이보다 오래전에 모은 기사는 내보내지 않는다
 SHOWN_COOLDOWN_MIN = 60  # 보여준 기사는 이 시간 동안 다시 내보내지 않는다
 SHOWN_MAX = 3  # 이만큼 보여준 기사는 더 내보내지 않는다
+
+# 수집. 처음 정한 값이고 써 보면서 조정한다.
+TRENDS_RSS_URL = "https://trends.google.com/trending/rss?geo=KR"
+TOP_KEYWORDS = 20  # 인기 검색어 상위 몇 개까지 볼지 (RSS가 이보다 적게 주면 있는 만큼)
+ARTICLES_PER_KEYWORD = 2  # 키워드 하나에서 가져올 기사 수
+HTTP_TIMEOUT_SEC = 10  # 수집 HTTP 요청 하나의 제한 시간
+# 네이버 검색은 NAVER API HUB 주소. 한도는 하루 25,000회·한 달 775,000회, 어느 쪽이든 넘으면 429로 막힌다.
+NAVER_NEWS_URL = "https://naverapihub.apigw.ntruss.com/search/v1/news"
+NAVER_MIN_INTERVAL_SEC = 0.05  # 키 하나당 초당 호출 한도(50rps)를 넘지 않게 호출 사이에 두는 간격
+NAVER_DISPLAY = 10  # 키워드 하나로 검색해 볼 네이버 기사 수
+COLLECT_TARGET = 20  # 수집 한 번에 모을 기사 수. 트렌드 기사가 이보다 적으면 네이버로 채운다
+NAVER_FILL_PER_KEYWORD = 2  # 채울 때 키워드 하나에 더하는 네이버 기사 수 (순위 높은 키워드부터)
+# 키워드에 붙은 기사 제목이 모두 이 한글 비율보다 낮으면 해외 키워드로 보고 버린다.
+# 오늘 RSS 기준 외국어 기사 0%, 한국 기사 47~96%.
+HANGUL_MIN_RATIO = 0.3
+OG_PAGE_MAX_BYTES = 512 * 1024  # og:image는 <head>에 있어서 기사 페이지는 앞부분만 읽는다
+# og:image 주소에 이 말이 있으면 기사 사진이 아니라 언론사 로고·기본 그림으로 보고 버린다
+OG_IMAGE_SKIP_WORDS = ("logo", "default", "noimage", "no_image", "no-image", "blank")
+COLLECT_INTERVAL_MIN = 30  # 수집 주기 (스케줄러 연결은 #102)
