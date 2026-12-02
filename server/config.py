@@ -37,7 +37,7 @@ COLLECT_INTERVAL_MIN = 30  # 수집 주기 (스케줄러 연결은 #102)
 
 # 분석. 제목에 이 표시가 대괄호로 붙은 기사는 뉴스가 아니라고 보고 AI 없이 거른다.
 # 대괄호 표시만 쓴다. "할인"·"수상" 같은 낱말은 진짜 뉴스에도 나와서 AI 중요도에 맡긴다.
-RULE_TAGS = ("광고", "AD", "PR", "포토", "사진", "부고", "인사", "게시판")
+RULE_TAGS = ("광고", "AD", "PR", "포토", "포토뉴스", "사진", "부고", "인사", "게시판")
 
 # AI 분석. OpenAI 형식 주소라 다른 회사 모델로 바꿀 때는 주소·모델·키만 바꾼다.
 AI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
