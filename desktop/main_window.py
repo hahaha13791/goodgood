@@ -190,13 +190,20 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError) as error:
             _LOGGER.warning("오버레이 프레임 세트를 불러오지 못했습니다: %s", error)
             return False
+        self._newsHover.clear()
         self._presentation.setFrames(frames)
         self._article = article
-        self._newsHover.clear()
         self._newsHover.setArticle(article)
         if self._overlayWindow.isVisible():
             self._presentation.start()
         return True
+
+    def showNewsArticle(self, directory: Path, article: NextItem) -> bool:
+        """준비된 로컬 프레임과 처음 받은 기사 정보를 함께 표시한다."""
+        if self._dnd.isFullscreen() or not self.updateNewsFrames(directory, article):
+            return False
+        self.showOverlay()
+        return self._overlayWindow.isVisible()
 
     def setCloseToTray(self, enabled: bool) -> None:
         """트레이로 다시 열 수 있는 동안 메인 창만 숨기도록 한다."""

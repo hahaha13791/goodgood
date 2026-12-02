@@ -3,11 +3,12 @@
 import json
 from collections.abc import Callable
 from pathlib import Path
+from shutil import copytree
 
 import pytest
 from PySide6.QtCore import QAbstractAnimation, QEvent, QVariantAnimation
 from PySide6.QtTest import QSignalSpy
-from PySide6.QtWidgets import QApplication, QLabel, QPushButton
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QTextBrowser
 
 from desktop import main_window
 from desktop.animations.flipbook import FlipbookPlayer
@@ -117,3 +118,41 @@ def test_open_button_uses_current_article_and_reports_failure(
     button.click()
     assert errorLabel.isHidden()
     assert openedUrls == ["https://example.com/news/1000"] * 2
+
+
+def test_downloaded_frames_and_card_switch_as_one_article(
+    animatedNews: MainWindow,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    hoverOverlay: Callable[[OverlayWindow], None],
+) -> None:
+    """실패한 응답은 기존 표시를 보존하고 같은 프레임도 새 기사 내용을 사용한다."""
+    window = animatedNews
+    items = json.loads((_MOCK_DIR / "next_items.json").read_text(encoding="utf-8"))
+    first, second = (NextItem.model_validate(item) for item in items[:2])
+    second = second.model_copy(update={"frames_url": first.frames_url})
+    cacheDirectory = copytree(_MOCK_DIR / "frames" / first.id, tmp_path / "downloaded")
+    openedUrls: list[str] = []
+
+    def openArticle(url: str) -> bool:
+        openedUrls.append(url)
+        return True
+
+    monkeypatch.setattr(main_window, "openArticle", openArticle)
+    card = window.newsCard
+    content = card.findChild(QTextBrowser)
+    button = card.findChild(QPushButton)
+    assert content is not None and button is not None
+    hoverOverlay(window.overlayWindow)
+    assert card.isVisible() and first.title in content.toPlainText()
+    assert not window.showNewsArticle(tmp_path / "incomplete", second)
+    assert card.isVisible() and first.title in content.toPlainText()
+    button.click()
+
+    assert window.showNewsArticle(cacheDirectory, second)
+    assert window.overlayWindow.isVisible() and card.isHidden()
+    hoverOverlay(window.overlayWindow)
+    assert card.isVisible() and second.title in content.toPlainText()
+    assert second.summary in content.toPlainText()
+    button.click()
+    assert openedUrls == [first.url, second.url]
