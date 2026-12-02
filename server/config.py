@@ -26,3 +26,5 @@ NAVER_NEWS_URL = "https://naverapihub.apigw.ntruss.com/search/v1/news"
 NAVER_MIN_INTERVAL_SEC = 0.05  # 키 하나당 초당 호출 한도(50rps)를 넘지 않게 호출 사이에 두는 간격
 NAVER_DISPLAY = 10  # 키워드 하나로 검색해 볼 네이버 기사 수 (주소 맞추기·부족분 채우기에 씀)
 OG_PAGE_MAX_BYTES = 512 * 1024  # og:image는 <head>에 있어서 기사 페이지는 앞부분만 읽는다
+# og:image 주소에 이 말이 있으면 기사 사진이 아니라 언론사 로고·기본 그림으로 보고 버린다
+OG_IMAGE_SKIP_WORDS = ("logo", "default", "noimage", "no_image", "no-image", "blank")

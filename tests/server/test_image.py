@@ -43,6 +43,8 @@ def html(head: str) -> httpx.Response:
         ('<meta property="og:image" content="">', None),
         ('<meta property="og:image" content="data:image/png;base64,AAAA">', None),
         ("<title>사진 없음</title>", None),
+        ('<meta property="og:image" content="https://img.example.com/common/Logo_og.png">', None),
+        ('<meta property="og:image" content="/images/og_default.jpg">', None),
     ],
 )
 def test_find_og_image(serve, head, expected):
@@ -83,17 +85,22 @@ def test_reads_only_page_head(serve, monkeypatch):
     assert image.findOgImage(PAGE) is None
 
 
-def test_fill_images_only_missing(serve):
-    serve(
-        lambda request: html('<meta property="og:image" content="https://img.example.com/a.jpg">')
-    )
+def test_fill_images_prefers_og_image(serve):
+    pages = {
+        "/has-og": html('<meta property="og:image" content="https://img.example.com/big.jpg">'),
+        "/no-og": html("<title>사진 없음</title>"),
+    }
+    serve(lambda request: pages[request.url.path])
+    base = "https://news.example.com"
     articles = [
-        {"url": PAGE, "image_url": "https://rss.example.com/keep.jpg"},
-        {"url": PAGE, "image_url": None},
+        {"url": f"{base}/has-og", "image_url": "https://rss.example.com/thumb.jpg"},
+        {"url": f"{base}/no-og", "image_url": "https://rss.example.com/thumb.jpg"},
+        {"url": f"{base}/no-og", "image_url": None},
     ]
     assert [a["image_url"] for a in image.fillImages(articles)] == [
-        "https://rss.example.com/keep.jpg",
-        "https://img.example.com/a.jpg",
+        "https://img.example.com/big.jpg",
+        "https://rss.example.com/thumb.jpg",
+        None,
     ]
 
 

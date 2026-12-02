@@ -1,5 +1,6 @@
-"""RSS에 사진이 없는 기사의 대표 사진 주소를 기사 페이지의 og:image에서 찾는다.
+"""기사 대표 사진 주소를 기사 페이지의 og:image에서 찾는다.
 
+Google RSS 사진은 300px 안팎 썸네일이라 og:image(보통 1000px 이상)를 먼저 쓰고, 못 찾을 때만 RSS 사진을 쓴다.
 사진 자체는 받지 않는다. 주소만 넘기면 C가 받는다.
 """
 
@@ -11,7 +12,7 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 from bs4 import BeautifulSoup
 
-from server.config import HTTP_TIMEOUT_SEC, OG_PAGE_MAX_BYTES
+from server.config import HTTP_TIMEOUT_SEC, OG_IMAGE_SKIP_WORDS, OG_PAGE_MAX_BYTES
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +49,7 @@ def readPageHead(url: str) -> bytes:
 
 
 def findOgImage(pageUrl: str) -> str | None:
-    """기사 페이지의 og:image 주소. 없거나 못 받으면 None."""
+    """기사 페이지의 og:image 주소. 없거나 못 받거나 로고·기본 그림이면 None."""
     if urlsplit(pageUrl).scheme not in ("http", "https"):
         return None
     try:
@@ -64,14 +65,17 @@ def findOgImage(pageUrl: str) -> str | None:
     if not content:
         return None
     imageUrl = urljoin(pageUrl, content)
-    return imageUrl if urlsplit(imageUrl).scheme in ("http", "https") else None
+    parts = urlsplit(imageUrl)
+    if parts.scheme not in ("http", "https"):
+        return None
+    if any(word in parts.path.lower() for word in OG_IMAGE_SKIP_WORDS):
+        return None
+    return imageUrl
 
 
 def fillImages(articles: list[dict]) -> list[dict]:
-    """image_url이 비어 있는 기사만 og:image로 채운다. 못 찾으면 None 그대로."""
+    """모든 기사의 image_url을 og:image로 바꾼다. 못 찾으면 RSS 사진(없으면 None)을 그대로 둔다."""
     return [
-        article
-        if article.get("image_url")
-        else {**article, "image_url": findOgImage(article["url"])}
+        {**article, "image_url": findOgImage(article["url"]) or article.get("image_url")}
         for article in articles
     ]
