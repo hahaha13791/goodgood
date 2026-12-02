@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from server.analyze import ai
+from shared.schemas.article import NewsBase
 
 
 def article(n: int, title: str = "") -> dict:
@@ -86,14 +87,61 @@ def test_no_key_skips_call(monkeypatch):
         lambda r: httpx.Response(200, json={"choices": []}),
         lambda r: httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]}),
         lambda r: reply(["text"]),
+        lambda r: reply([answer(0, category="weather")]),
     ],
 )
-def test_failed_batch_uses_defaults(monkeypatch, handler):
-    useAi(monkeypatch, handler)
+def test_failed_batch_is_retried_once_then_defaults(monkeypatch, handler):
+    requests = useAi(monkeypatch, handler)
     assert ai.analyzeArticles([article(0)]) == {article(0)["id"]: ai.defaultResult()}
+    assert len(requests) == 2
 
 
-def test_missing_answer_uses_default(monkeypatch):
-    useAi(monkeypatch, lambda r: reply([answer(0)]))
+def test_only_missing_answers_are_retried(monkeypatch):
+    requests = useAi(monkeypatch, lambda r: reply([answer(0, object_en="chip")]))
     results = ai.analyzeArticles([article(0), article(1)])
-    assert results[article(1)["id"]] == ai.defaultResult()
+    assert len(requests) == 2
+    retried = json.loads(requests[1].content)["messages"][1]["content"]
+    assert article(1)["title"] in retried
+    assert article(0)["title"] not in retried
+    assert results[article(1)["id"]]["object_en"] == "chip"
+
+
+def test_success_is_not_retried(monkeypatch):
+    requests = useAi(monkeypatch, lambda r: reply([answer(0)]))
+    ai.analyzeArticles([article(0)])
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ({"object_en": "Snow Man"}, {"object_en": "", "object_candidates": ["snow"]}),
+        ({"object_en": "big white snowman"}, {"object_en": ""}),
+        (
+            {"object_candidates": ["snowman", "snow", "snow", "Ice", "hat", "scarf", "glove"]},
+            {"object_candidates": ["snow", "hat", "scarf"]},
+        ),
+        ({"object_candidates": "snow"}, {"object_candidates": []}),
+        ({"object_type": "animal"}, {"object_type": "thing"}),
+        ({"importance": 9}, {"importance": 3}),
+        ({"importance": True}, {"importance": 3}),
+        ({"importance": "5"}, {"importance": 3}),
+    ],
+)
+def test_wrong_fields_are_cleaned(fields, expected):
+    result = ai.cleanAnswer(article(0)["id"], answer(0, **fields))
+    for name, value in expected.items():
+        assert result[name] == value
+    result.pop("importance")
+    NewsBase(id=article(0)["id"], **result)
+
+
+def test_good_answer_keeps_values():
+    result = ai.cleanAnswer(article(0)["id"], answer(0, object_type="person", importance=1))
+    assert result == {
+        "category": "society",
+        "object_en": "snowman",
+        "object_type": "person",
+        "object_candidates": ["snow"],
+        "importance": 1,
+    }

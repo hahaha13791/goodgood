@@ -8,6 +8,7 @@ import logging
 import os
 
 import httpx
+from pydantic import ValidationError
 
 from server.analyze.rules import ruleReason
 from server.config import (
@@ -17,7 +18,7 @@ from server.config import (
     AI_TIMEOUT_SEC,
     AI_URL,
 )
-from shared.schemas.article import CATEGORIES
+from shared.schemas.article import CATEGORIES, OBJECT_NAME_PATTERN, NewsBase
 
 logger = logging.getLogger(__name__)
 
@@ -103,10 +104,44 @@ def requestBatch(articles: list[dict], key: str) -> dict[int, dict]:
     return {item["n"]: item for item in json.loads(content)["results"]}
 
 
+def cleanAnswer(articleId: str, answer: object) -> dict | None:
+    """AI 결과 하나를 공통 스키마에 맞게 고쳐서. 카테고리부터 틀리면 쓸 수 없는 응답으로 보고 None.
+
+    사물 이름이 규칙에 안 맞으면 빈칸, 후보는 틀린 이름·object_en과 같은 값·겹치는 값을 빼고 3개까지.
+    """
+    if not isinstance(answer, dict) or answer.get("category") not in CATEGORIES:
+        return None
+    result = defaultResult()
+    result["category"] = answer["category"]
+    objectEn = answer.get("object_en")
+    if isinstance(objectEn, str) and OBJECT_NAME_PATTERN.match(objectEn):
+        result["object_en"] = objectEn
+    if answer.get("object_type") in ("thing", "person", "place"):
+        result["object_type"] = answer["object_type"]
+    candidates = answer.get("object_candidates")
+    if isinstance(candidates, list):
+        kept = []
+        for name in candidates:
+            isValid = isinstance(name, str) and OBJECT_NAME_PATTERN.match(name)
+            if isValid and name != result["object_en"] and name not in kept:
+                kept.append(name)
+        result["object_candidates"] = kept[:3]
+    importance = answer.get("importance")
+    # bool은 int의 하위 형이라 True가 1로 들어오지 않게 따로 막는다
+    if isinstance(importance, int) and not isinstance(importance, bool) and 1 <= importance <= 5:
+        result["importance"] = importance
+    try:
+        NewsBase(id=articleId, **{k: v for k, v in result.items() if k != "importance"})
+    except ValidationError:
+        return None
+    return result
+
+
 def analyzeArticles(articles: list[dict]) -> dict[str, dict]:
     """규칙 필터에 안 걸린 기사를 AI로 분석해 {기사 id: 결과}로. 규칙에 걸린 기사는 결과에 없다.
 
-    키가 없거나 묶음 호출이 실패하면 그 기사들은 기본값을 쓴다.
+    호출이 실패했거나 쓸 수 없는 응답을 받은 기사는 한 번 더 보내고, 그래도 안 되면 기본값을 쓴다.
+    키가 없으면 호출 없이 모두 기본값.
     """
     targets = [a for a in articles if ruleReason(a["title"]) is None]
     results = {a["id"]: defaultResult() for a in targets}
@@ -114,17 +149,27 @@ def analyzeArticles(articles: list[dict]) -> dict[str, dict]:
     if not key:
         logger.warning("AI_API_KEY가 없어 AI 분석 없이 기본값을 씀")
         return results
-    for start in range(0, len(targets), AI_BATCH_SIZE):
-        batch = targets[start : start + AI_BATCH_SIZE]
-        try:
-            answers = requestBatch(batch, key)
-        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as error:
-            # 주의: 오류 문구에 키가 섞일 수 있는 요청 헤더는 남기지 않는다. 예외 종류와 메시지만.
-            logger.warning("AI 분석 실패, 기사 %d건 기본값: %s", len(batch), type(error).__name__)
-            continue
-        for n, article in enumerate(batch):
-            if isinstance(answers.get(n), dict):
-                # TODO(#97): 응답 값 검사(카테고리·사물 이름·후보 겹침)와 한 번 다시 시도
-                results[article["id"]] = {**defaultResult(), **answers[n]}
-                results[article["id"]].pop("n", None)
+    pending = targets
+    for _attempt in range(2):
+        failed = []
+        for start in range(0, len(pending), AI_BATCH_SIZE):
+            batch = pending[start : start + AI_BATCH_SIZE]
+            try:
+                answers = requestBatch(batch, key)
+            except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as error:
+                # 주의: 요청 헤더에 키가 있어서 예외 종류만 남긴다.
+                logger.warning("AI 분석 실패, 기사 %d건: %s", len(batch), type(error).__name__)
+                failed.extend(batch)
+                continue
+            for n, article in enumerate(batch):
+                cleaned = cleanAnswer(article["id"], answers.get(n))
+                if cleaned is None:
+                    failed.append(article)
+                else:
+                    results[article["id"]] = cleaned
+        pending = failed
+        if not pending:
+            break
+    if pending:
+        logger.warning("AI 분석을 다시 해도 안 된 기사 %d건은 기본값", len(pending))
     return results
