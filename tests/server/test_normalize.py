@@ -43,6 +43,8 @@ def test_id_matches_schema():
         ("어제", None),
         ("", None),
         (None, None),
+        (20261201, None),
+        (["2026-12-01"], None),
     ],
 )
 def test_parse_time(text, expected):

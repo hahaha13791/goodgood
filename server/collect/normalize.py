@@ -28,9 +28,10 @@ def articleId(url: str) -> str:
     return hashlib.sha1(normalizeUrl(url).encode()).hexdigest()[:16]
 
 
-def parseTime(text: str | None) -> str | None:
-    """RSS·네이버의 RFC 2822 시각을 DB 형식(KST)으로. 못 읽으면 None."""
-    if not text:
+def parseTime(text: object) -> str | None:
+    """RSS·네이버의 RFC 2822 시각을 DB 형식(KST)으로. 못 읽거나 문자열이 아니면 None."""
+    # 외부 응답이라 숫자·목록 같은 값이 올 수도 있다.
+    if not isinstance(text, str) or not text:
         return None
     try:
         value = parsedate_to_datetime(text)
