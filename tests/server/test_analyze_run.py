@@ -9,6 +9,22 @@ from server import db
 from server.analyzers import run
 from server.config import FRESH_HOURS
 
+# 분석기의 현재 시각. 실행 날짜에 따라 기사가 만료돼 결과가 바뀌지 않도록 고정한다.
+NOW = datetime(2026, 12, 2, 10, 0, tzinfo=db.KST)
+
+
+class FrozenDatetime(datetime):
+    """now()가 NOW를 돌려주는 datetime. run.datetime 자리에 넣는다."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return NOW
+
+
+@pytest.fixture(autouse=True)
+def frozenNow(monkeypatch):
+    monkeypatch.setattr(run, "datetime", FrozenDatetime)
+
 
 @pytest.fixture
 def connection(tmp_path):
@@ -28,7 +44,7 @@ def connection(tmp_path):
                     f"{n:016x}",
                     f"https://news.example.com/{n}",
                     title,
-                    "2026-12-02T09:00:00+09:00",
+                    db.toDbTime(NOW - timedelta(hours=1)),
                     status,
                 ),
             )
@@ -72,8 +88,8 @@ def test_results_are_saved_by_importance(connection, monkeypatch):
 
 
 def test_ai_failure_keeps_fresh_articles_for_next_time(connection, monkeypatch):
-    stale = db.toDbTime(datetime.now(db.KST) - timedelta(hours=FRESH_HOURS + 1))
-    fresh = db.toDbTime(datetime.now(db.KST))
+    stale = db.toDbTime(NOW - timedelta(hours=FRESH_HOURS + 1))
+    fresh = db.toDbTime(NOW)
     with connection:
         connection.execute("UPDATE articles SET collected_at = ?", (fresh,))
         connection.execute(
@@ -89,7 +105,7 @@ def test_ai_failure_keeps_fresh_articles_for_next_time(connection, monkeypatch):
 
 
 def test_stale_articles_are_hidden_without_sending(connection, monkeypatch):
-    stale = db.toDbTime(datetime.now(db.KST) - timedelta(hours=FRESH_HOURS + 1))
+    stale = db.toDbTime(NOW - timedelta(hours=FRESH_HOURS + 1))
     with connection:
         connection.execute("UPDATE articles SET collected_at = ?", (stale,))
     sent = []
