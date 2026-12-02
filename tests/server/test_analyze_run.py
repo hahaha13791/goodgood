@@ -88,6 +88,25 @@ def test_ai_failure_keeps_fresh_articles_for_next_time(connection, monkeypatch):
     assert saved["[광고] 패딩 할인"]["status"] == "hidden"
 
 
+def test_stale_articles_are_hidden_without_sending(connection, monkeypatch):
+    stale = db.toDbTime(datetime.now(db.KST) - timedelta(hours=FRESH_HOURS + 1))
+    with connection:
+        connection.execute("UPDATE articles SET collected_at = ?", (stale,))
+    sent = []
+
+    def fakeAnalyze(articles):
+        sent.extend(articles)
+        return {a["id"]: result(5) for a in articles}
+
+    monkeypatch.setattr(run, "analyzeArticles", fakeAnalyze)
+    assert run.analyzePending(connection) == 3
+    saved = rows(connection)
+    assert sent == []
+    assert saved["서울 첫눈"]["status"] == "hidden"
+    assert saved["서울 첫눈"]["analyze_error"] == "AI 분석 실패"
+    assert saved["[광고] 패딩 할인"]["analyze_error"] == "규칙 [광고]"
+
+
 def test_nothing_collected_skips_ai(connection, monkeypatch):
     connection.execute("UPDATE articles SET status = 'analyzed'")
 
