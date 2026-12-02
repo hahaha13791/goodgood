@@ -28,3 +28,4 @@ NAVER_DISPLAY = 10  # 키워드 하나로 검색해 볼 네이버 기사 수 (�
 OG_PAGE_MAX_BYTES = 512 * 1024  # og:image는 <head>에 있어서 기사 페이지는 앞부분만 읽는다
 # og:image 주소에 이 말이 있으면 기사 사진이 아니라 언론사 로고·기본 그림으로 보고 버린다
 OG_IMAGE_SKIP_WORDS = ("logo", "default", "noimage", "no_image", "no-image", "blank")
+COLLECT_INTERVAL_MIN = 30  # 수집 주기 (스케줄러 연결은 #102)
