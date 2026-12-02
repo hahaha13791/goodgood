@@ -36,6 +36,7 @@ def main() -> int:
     settings = loadSettings()
     window = MainWindow(settings)
     tray = SystemTray(app, window)
+    tray.settingsRequested.connect(window.showSettings)
     tray.start()
     hotkey = HotkeyManager(app, settings.toggle_hotkey, window.toggleOverlay)
     hotkey.register()

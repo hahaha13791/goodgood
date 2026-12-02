@@ -22,6 +22,7 @@ from shiboken6 import isValid
 from desktop import main as desktop_main
 from desktop.main_window import MainWindow
 from desktop.overlay_window import OverlayWindow
+from desktop.settings.settings_dialog import SettingsDialog
 from desktop.settings.settings_store import loadSettings
 from desktop.system import do_not_disturb, hotkeys
 from desktop.system.do_not_disturb import FullscreenMonitor
@@ -584,3 +585,41 @@ def test_quit_while_fullscreen_cleans_up_the_hidden_overlay(
         yield
 
     runDesktop(flow, 0)
+
+
+def test_tray_reopens_settings_and_closes_it_on_exit(
+    runDesktop: Callable[[DesktopFlow, int], None],
+) -> None:
+    """실제 진입점에서 최소화·숨김 상태의 팝업 열기, 재사용과 종료를 검증한다."""
+    dialogRefs: list[ReferenceType[SettingsDialog]] = []
+
+    def activeSettings() -> SettingsDialog:
+        (dialog,) = (
+            widget
+            for widget in QApplication.topLevelWidgets()
+            if isinstance(widget, SettingsDialog) and widget.isVisible()
+        )
+        return dialog
+
+    def flow(desktop: RunningDesktop) -> Iterator[None]:
+        window = desktop.window
+        window.showMinimized()
+        yield
+        action = desktop.action("설정")
+        action.trigger()
+        firstDialog = activeSettings()
+        assert window.isMinimized()
+        action.trigger()
+        assert activeSettings() is firstDialog
+        firstDialog.reject()
+        window.close()
+        yield
+
+        action.trigger()
+        nextDialog = activeSettings()
+        assert nextDialog is not firstDialog and window.isHidden()
+        dialogRefs.append(ref(nextDialog))
+        yield
+
+    runDesktop(flow, 0)
+    assert len(dialogRefs) == 1 and dialogRefs[0]() is None
