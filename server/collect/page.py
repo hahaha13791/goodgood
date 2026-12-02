@@ -26,8 +26,10 @@ class BlockedAddressError(Exception):
 
 
 def checkPublicHost(request: httpx.Request) -> None:
-    """요청마다(리다이렉트 포함) 호스트가 공용 주소인지 본다. 기사 주소로 내부망을 찌르지 못하게."""
-    # shortcut: 확인 뒤 DNS 답이 바뀌는 경우(DNS rebinding)는 못 막는다, 외부에서 주소를 받게 되면 보강
+    """요청마다(리다이렉트 포함) 호스트가 공용 주소인지 본다. 기사 주소로 내부망을 찌르지 못하게.
+
+    연결할 때 DNS를 다시 물어 답이 바뀔 수 있어(DNS rebinding) checkConnectedAddress로 한 번 더 본다.
+    """
     host = request.url.host
     try:
         infos = socket.getaddrinfo(host, None)
@@ -38,9 +40,20 @@ def checkPublicHost(request: httpx.Request) -> None:
             raise BlockedAddressError(f"공용 주소가 아님: {host}")
 
 
+def checkConnectedAddress(response: httpx.Response) -> None:
+    """실제로 연결된 IP가 공용 주소인지 본다. 본문을 읽기 전이라 내부 주소의 응답 내용은 읽지 않는다.
+
+    연결 주소를 알 수 없으면 막는다(확인 못 한 곳은 안전하지 않다고 본다).
+    """
+    stream = response.extensions.get("network_stream")
+    address = stream.get_extra_info("server_addr") if stream else None
+    if not address or not ipaddress.ip_address(address[0]).is_global:
+        raise BlockedAddressError(f"실제 연결 주소가 공용 주소가 아님: {response.url.host}")
+
+
 def readPageHead(url: str) -> bytes:
     """기사 페이지 앞부분(OG_PAGE_MAX_BYTES까지)만 받는다."""
-    hooks = {"request": [checkPublicHost]}
+    hooks = {"request": [checkPublicHost], "response": [checkConnectedAddress]}
     client = httpx.Client(timeout=HTTP_TIMEOUT_SEC, follow_redirects=True, event_hooks=hooks)
     with client, client.stream("GET", url) as response:
         response.raise_for_status()
@@ -121,7 +134,11 @@ def fillFromPage(articles: list[dict]) -> list[dict]:
     """
     filled = []
     for article in articles:
-        meta = readPageMeta(article["url"])
+        try:
+            meta = readPageMeta(article["url"])
+        except Exception:  # 주의: 기사 한 건의 이상한 주소·페이지 때문에 수집 전체가 멈추면 안 된다
+            logger.exception("기사 페이지 처리 실패, RSS 값 유지: %s", article.get("url"))
+            meta = {"image_url": None, "summary": None, "published_at": None}
         filled.append(
             {
                 **article,

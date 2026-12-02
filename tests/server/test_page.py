@@ -8,21 +8,42 @@ from server.collect import page
 PAGE = "https://news.example.com/article/1"
 
 
+class FakeStream:
+    """httpx 응답의 network_stream 자리. 실제로 연결된 주소를 흉내 낸다."""
+
+    def __init__(self, address: str):
+        self.address = address
+
+    def get_extra_info(self, name):
+        return (self.address, 443) if name == "server_addr" else None
+
+
 @pytest.fixture
 def serve(monkeypatch):
-    """httpx.Client를 가짜 응답으로 바꾼다. 공용 주소 검사는 그대로 거친다."""
+    """httpx.Client를 가짜 응답으로 바꾼다. 공용 주소 검사(DNS·실제 연결 주소)는 그대로 거친다.
+
+    addresses: 호스트별 DNS 답. connected: 실제 연결 주소(없으면 DNS 답과 같음).
+    """
     realClient = httpx.Client
 
-    def use(handler, publicHost=True):
+    def use(handler, publicHost=True, addresses=None, connected=None):
+        default = "93.184.216.34" if publicHost else "127.0.0.1"
+        addresses = addresses or {}
+
         def resolve(host, port):
-            address = "93.184.216.34" if publicHost else "127.0.0.1"
-            return [(None, None, None, None, (address, 0))]
+            return [(None, None, None, None, (addresses.get(host, default), 0))]
+
+        def withStream(request):
+            response = handler(request)
+            address = connected or addresses.get(request.url.host, default)
+            response.extensions["network_stream"] = FakeStream(address)
+            return response
 
         monkeypatch.setattr(page.socket, "getaddrinfo", resolve)
         monkeypatch.setattr(
             page.httpx,
             "Client",
-            lambda **kwargs: realClient(transport=httpx.MockTransport(handler), **kwargs),
+            lambda **kwargs: realClient(transport=httpx.MockTransport(withStream), **kwargs),
         )
 
     return use
@@ -104,27 +125,67 @@ def test_fill_prefers_og_image(serve):
     ]
 
 
-def test_redirect_to_private_address_is_blocked(monkeypatch):
-    addresses = {"news.example.com": "93.184.216.34", "internal.example.com": "192.168.0.10"}
-    monkeypatch.setattr(
-        page.socket,
-        "getaddrinfo",
-        lambda host, port: [(None, None, None, None, (addresses[host], 0))],
-    )
+def test_redirect_to_private_address_is_blocked(serve):
     seen = []
 
     def handler(request):
         seen.append(request.url.host)
         return httpx.Response(302, headers={"Location": "http://internal.example.com/admin"})
 
-    realClient = httpx.Client
-    monkeypatch.setattr(
-        page.httpx,
-        "Client",
-        lambda **kwargs: realClient(transport=httpx.MockTransport(handler), **kwargs),
+    serve(
+        handler,
+        addresses={"news.example.com": "93.184.216.34", "internal.example.com": "192.168.0.10"},
     )
     assert page.readPageMeta(PAGE)["image_url"] is None
     assert seen == ["news.example.com"]
+
+
+def test_dns_rebinding_is_blocked_by_connected_address(serve):
+    # DNS 확인 때는 공용 주소였지만 실제 연결은 내부 주소로 된 경우
+    serve(
+        lambda request: html('<meta property="og:image" content="https://img.example.com/a.jpg">'),
+        connected="10.0.0.5",
+    )
+    assert page.readPageMeta(PAGE) == {"image_url": None, "summary": None, "published_at": None}
+
+
+def test_unknown_connected_address_is_blocked(monkeypatch):
+    realClient = httpx.Client
+    monkeypatch.setattr(
+        page.socket,
+        "getaddrinfo",
+        lambda host, port: [(None, None, None, None, ("93.184.216.34", 0))],
+    )
+    monkeypatch.setattr(
+        page.httpx,
+        "Client",
+        lambda **kwargs: realClient(
+            transport=httpx.MockTransport(lambda r: html("<title>x</title>")), **kwargs
+        ),
+    )
+    with pytest.raises(page.BlockedAddressError):
+        page.readPageHead(PAGE)
+
+
+def test_one_broken_article_does_not_stop_others(serve, monkeypatch):
+    serve(
+        lambda request: html('<meta property="og:image" content="https://img.example.com/a.jpg">')
+    )
+    realRead = page.readPageMeta
+
+    def readOrBreak(url):
+        if "broken" in url:
+            raise UnicodeError("이상한 호스트 이름")
+        return realRead(url)
+
+    monkeypatch.setattr(page, "readPageMeta", readOrBreak)
+    articles = [
+        {"url": "https://broken.example.com/1", "image_url": "https://rss.example.com/t.jpg"},
+        {"url": PAGE, "image_url": None},
+    ]
+    filled = page.fillFromPage(articles)
+    assert filled[0]["image_url"] == "https://rss.example.com/t.jpg"
+    assert filled[1]["image_url"] == "https://img.example.com/a.jpg"
 
 
 @pytest.mark.parametrize(
