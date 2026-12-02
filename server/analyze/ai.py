@@ -6,6 +6,7 @@ OpenAI 형식 API를 httpx로 직접 부른다(기본 Gemini). 응답은 json_sc
 import json
 import logging
 import os
+import time
 
 import httpx
 from pydantic import ValidationError
@@ -15,6 +16,7 @@ from server.config import (
     AI_BATCH_SIZE,
     AI_DEFAULT_IMPORTANCE,
     AI_MODEL,
+    AI_RETRY_WAIT_SEC,
     AI_TIMEOUT_SEC,
     AI_URL,
 )
@@ -150,7 +152,9 @@ def analyzeArticles(articles: list[dict]) -> dict[str, dict]:
         logger.warning("AI_API_KEY가 없어 AI 분석 없이 기본값을 씀")
         return results
     pending = targets
-    for _attempt in range(2):
+    for attempt in range(2):
+        if attempt:
+            time.sleep(AI_RETRY_WAIT_SEC)
         failed = []
         for start in range(0, len(pending), AI_BATCH_SIZE):
             batch = pending[start : start + AI_BATCH_SIZE]

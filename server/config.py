@@ -45,6 +45,7 @@ AI_MODEL = "gemini-3.5-flash-lite"
 # 한 번에 보내는 기사 수. 크면 호출이 줄지만 응답 하나가 깨질 때 같이 기본값이 되는 기사가 늘어난다.
 AI_BATCH_SIZE = 10
 AI_TIMEOUT_SEC = 30  # 기사 10건 응답은 보통 몇 초. 무료 등급이 느릴 때를 넉넉히 본다
+AI_RETRY_WAIT_SEC = 5  # 한도 초과·서버 혼잡은 잠깐 뒤에 풀리는 일이 많아 바로 다시 보내지 않는다
 AI_DEFAULT_IMPORTANCE = 3  # AI 결과가 없을 때 중요도. 보통으로 두어 숨기지도 앞세우지도 않는다
 HIDE_IMPORTANCE_MAX = (
     2  # 중요도가 이 값 이하인 기사는 hidden으로 두어 그림도 만들지 않고 앱에도 보내지 않는다

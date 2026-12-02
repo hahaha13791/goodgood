@@ -41,6 +41,7 @@ def useAi(monkeypatch, handler) -> list:
 
     client = httpx.Client(transport=httpx.MockTransport(record))
     monkeypatch.setattr(ai.httpx, "post", lambda url, **kwargs: client.post(url, **kwargs))
+    monkeypatch.setattr(ai.time, "sleep", lambda seconds: requests.append(("sleep", seconds)))
     return requests
 
 
@@ -93,14 +94,15 @@ def test_no_key_skips_call(monkeypatch):
 def test_failed_batch_is_retried_once_then_defaults(monkeypatch, handler):
     requests = useAi(monkeypatch, handler)
     assert ai.analyzeArticles([article(0)]) == {article(0)["id"]: ai.defaultResult()}
-    assert len(requests) == 2
+    assert len(requests) == 3
+    assert requests[1] == ("sleep", ai.AI_RETRY_WAIT_SEC)
 
 
 def test_only_missing_answers_are_retried(monkeypatch):
     requests = useAi(monkeypatch, lambda r: reply([answer(0, object_en="chip")]))
     results = ai.analyzeArticles([article(0), article(1)])
-    assert len(requests) == 2
-    retried = json.loads(requests[1].content)["messages"][1]["content"]
+    assert len(requests) == 3
+    retried = json.loads(requests[2].content)["messages"][1]["content"]
     assert article(1)["title"] in retried
     assert article(0)["title"] not in retried
     assert results[article(1)["id"]]["object_en"] == "chip"
