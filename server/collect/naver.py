@@ -10,6 +10,7 @@ import os
 import re
 import time
 from collections import Counter
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -29,6 +30,19 @@ from server.config import (
 logger = logging.getLogger(__name__)
 
 TAG_RE = re.compile(r"<[^>]+>")
+
+
+def isValidUrl(url: object) -> bool:
+    """http(s)이고 호스트가 있는 주소 문자열인지."""
+    if not isinstance(url, str):
+        return False
+    try:
+        parts = urlsplit(url)
+        # 주의: 범위 밖 포트는 .port를 읽을 때에야 ValueError가 난다
+        hasValidPort = parts.port is None or parts.port > 0
+    except ValueError:
+        return False
+    return parts.scheme in ("http", "https") and bool(parts.hostname) and hasValidPort
 
 
 class QuotaExceededError(Exception):
@@ -69,15 +83,17 @@ def searchNaver(keyword: str) -> list[dict]:
         if not isinstance(item, dict):
             continue
         url = item.get("originallink") or item.get("link")
-        title = cleanText(item.get("title") or "")
-        if not isinstance(url, str) or not url or not title:
-            logger.info("네이버 기사 건너뜀 (%s): 주소나 제목 없음", keyword)
+        rawTitle = item.get("title")
+        title = cleanText(rawTitle) if isinstance(rawTitle, str) else ""
+        if not isValidUrl(url) or not title:
+            logger.info("네이버 기사 건너뜀 (%s): 주소나 제목이 없거나 형식이 틀림", keyword)
             continue
+        description = item.get("description")
         articles.append(
             {
                 "url": url,
                 "title": title,
-                "summary": cleanText(item.get("description") or ""),
+                "summary": cleanText(description) if isinstance(description, str) else "",
                 "published_at": parseTime(item.get("pubDate")),
             }
         )

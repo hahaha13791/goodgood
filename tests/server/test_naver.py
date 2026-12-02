@@ -211,3 +211,31 @@ def test_foreign_naver_articles_are_not_added(monkeypatch):
     useNaver(monkeypatch, lambda request: httpx.Response(200, json=foreign))
     articles = naver.fillArticles(TREND)
     assert [a["url"] for a in articles[1:]] == ["https://news.example.com/ko"]
+
+
+def test_wrong_types_and_bad_urls_are_skipped(monkeypatch):
+    mixed = {
+        "items": [
+            {"title": 123, "link": "https://news.example.com/number-title"},
+            {"title": ["목록 제목"], "link": "https://news.example.com/list-title"},
+            {"title": "주소가 숫자", "link": 42},
+            {"title": "자바스크립트 주소", "link": "javascript:alert(1)"},
+            {"title": "호스트 없는 주소", "link": "https://"},
+            {"title": "포트가 이상한 주소", "link": "https://news.example.com:99999/x"},
+            {
+                "title": "요약·시각이 이상한 정상 기사",
+                "link": "https://news.example.com/ok",
+                "description": ["목록"],
+                "pubDate": 20261201,
+            },
+        ]
+    }
+    useNaver(monkeypatch, lambda request: httpx.Response(200, json=mixed))
+    assert naver.searchNaver("첫눈") == [
+        {
+            "url": "https://news.example.com/ok",
+            "title": "요약·시각이 이상한 정상 기사",
+            "summary": "",
+            "published_at": None,
+        }
+    ]
