@@ -114,6 +114,6 @@ if __name__ == "__main__":
     import uvicorn
     from dotenv import load_dotenv
 
-    load_dotenv()  # 네이버·OpenAI 키를 os.getenv로 읽을 수 있게
+    load_dotenv()  # 네이버·AI 분석 키를 os.getenv로 읽을 수 있게
     logging.basicConfig(level=logging.INFO)
     uvicorn.run(app, host="127.0.0.1", port=urlsplit(SERVER_URL).port)
