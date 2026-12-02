@@ -1,5 +1,6 @@
 """server.scheduler: 서버가 켜지면 주기 작업이 돌고 꺼지면 멈춘다. 실제 수집·C 호출은 가짜로 바꾼다."""
 
+import sqlite3
 import threading
 
 import pytest
@@ -61,3 +62,18 @@ def test_generate_all_stops_when_server_stops(tempDb, monkeypatch):
     monkeypatch.setattr(scheduler, "generateNext", fakeGenerateNext)
     scheduler.generateAll()
     assert calls == [1]
+
+
+def test_db_is_ready_before_jobs_start(tempDb, tmp_path, monkeypatch):
+    tables = []
+
+    def checkTables():
+        connection = sqlite3.connect(tmp_path / "news.db")
+        tables.extend(row[0] for row in connection.execute("SELECT name FROM sqlite_master"))
+        connection.close()
+
+    monkeypatch.setattr(scheduler, "startJobs", checkTables)
+    monkeypatch.setattr(scheduler, "stopJobs", lambda: None)
+    with TestClient(api.app) as client:
+        assert client.get("/health").status_code == 200
+    assert "articles" in tables

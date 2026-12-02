@@ -34,6 +34,8 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """서버가 켜지면 주기 작업을 시작하고, 꺼지면 멈춘다."""
+    # 주의: 새 DB에서 바로 도는 수집과 첫 요청이 동시에 표를 만들면 충돌한다. 먼저 한 번 만들어 둔다.
+    db.connect().close()
     scheduler.startJobs()
     try:
         yield
