@@ -20,6 +20,15 @@ SUBJECT_ALPHA = 128
 GRADIENT_SCALE = 8
 # 모서리 다듬기(Chaikin)가 변마다 양 끝을 깎는 비율
 CHAIKIN_CUT_RATIO = 0.25
+# 모서리 다듬기에서 길이가 0인 변(같은 자리에 겹친 두 점)으로 나누지 않게 하는 아주 작은 길이
+MIN_SIDE_LENGTH_PX = 1e-6
+# 확인용 그림(*_edges.png)의 색(RGB)과 두께: 흰 바탕에 바깥 윤곽선은 검정, 안쪽 선은 파랑
+DEBUG_BACKGROUND_COLOR = (255, 255, 255)
+DEBUG_OUTLINE_COLOR = (0, 0, 0)
+DEBUG_LINE_COLOR = (40, 90, 200)
+DEBUG_THICKNESS_PX = 1
+# cv2.drawContours에 넘기면 목록의 윤곽선을 모두 그리는 값
+ALL_CONTOURS = -1
 
 
 def toWorkImage(cleanImage: Image.Image) -> Image.Image:
@@ -32,14 +41,16 @@ def toWorkImage(cleanImage: Image.Image) -> Image.Image:
     return Image.fromarray(pixels, "RGBA")
 
 
-def subjectMask(workImage: Image.Image) -> np.ndarray:
-    """대상 부분만 1인 마스크."""
+def makeSubjectMask(workImage: Image.Image) -> np.ndarray:
+    """대상 부분만 1인 마스크를 만든다."""
     return (np.asarray(workImage.getchannel("A")) >= SUBJECT_ALPHA).astype(np.uint8)
 
 
 def findOutline(workImage: Image.Image) -> list[np.ndarray]:
     """대상의 바깥 윤곽선과 안쪽 구멍의 윤곽선 목록. 대상이 없으면 빈 목록."""
-    contours, _ = cv2.findContours(subjectMask(workImage), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
+    contours, _ = cv2.findContours(
+        makeSubjectMask(workImage), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE
+    )
     return list(contours)
 
 
@@ -53,7 +64,7 @@ def detectEdges(workImage: Image.Image) -> np.ndarray:
     """
     config = loadPipelineConfig()
     pixels = np.asarray(workImage.convert("RGBA"))
-    mask = subjectMask(workImage)
+    mask = makeSubjectMask(workImage)
     if not mask.any():
         return np.zeros(mask.shape, np.uint8)
     gray = cv2.cvtColor(np.ascontiguousarray(pixels[..., :3]), cv2.COLOR_RGB2GRAY)
@@ -129,9 +140,11 @@ def drawLines(
 ) -> Image.Image:
     """확인용 그림: 흰 바탕에 바깥 윤곽선(검정)과 안쪽 선(파랑)."""
     size = workImage.size
-    canvas = np.full((size[1], size[0], 3), 255, np.uint8)
-    cv2.drawContours(canvas, [_toPixelContour(line) for line in lines], -1, (40, 90, 200), 1)
-    cv2.drawContours(canvas, [_toPixelContour(part) for part in outline], -1, (0, 0, 0), 1)
+    canvas = np.full((size[1], size[0], 3), DEBUG_BACKGROUND_COLOR, np.uint8)
+    lineContours = [_toPixelContour(line) for line in lines]
+    outlineContours = [_toPixelContour(part) for part in outline]
+    cv2.drawContours(canvas, lineContours, ALL_CONTOURS, DEBUG_LINE_COLOR, DEBUG_THICKNESS_PX)
+    cv2.drawContours(canvas, outlineContours, ALL_CONTOURS, DEBUG_OUTLINE_COLOR, DEBUG_THICKNESS_PX)
     return Image.fromarray(canvas, "RGB")
 
 
@@ -176,11 +189,11 @@ def _smoothCorners(points: np.ndarray, iterations: int, maxCutPx: float) -> np.n
     """
     for _ in range(iterations):
         nextPoints = np.roll(points, -1, axis=0)
-        edge = nextPoints - points
-        lengths = np.linalg.norm(edge, axis=1, keepdims=True)
-        cutRatio = np.minimum(CHAIKIN_CUT_RATIO, maxCutPx / np.maximum(lengths, 1e-6))
+        side = nextPoints - points
+        lengths = np.linalg.norm(side, axis=1, keepdims=True)
+        cutRatio = np.minimum(CHAIKIN_CUT_RATIO, maxCutPx / np.maximum(lengths, MIN_SIDE_LENGTH_PX))
         smoothed = np.empty((len(points) * 2, 2), np.float32)
-        smoothed[0::2] = points + edge * cutRatio
-        smoothed[1::2] = nextPoints - edge * cutRatio
+        smoothed[0::2] = points + side * cutRatio
+        smoothed[1::2] = nextPoints - side * cutRatio
         points = smoothed
     return points

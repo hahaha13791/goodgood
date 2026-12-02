@@ -90,7 +90,7 @@ def test_no_lines_on_transparent_background_even_if_it_has_colors():
 
     workImage, edgeImage = edgesOf(noisy)
 
-    mask = edges.subjectMask(workImage)
+    mask = edges.makeSubjectMask(workImage)
     assert not edgeImage[mask == 0].any()
 
 
@@ -98,7 +98,7 @@ def test_no_double_line_right_inside_outline():
     workImage, edgeImage = edgesOf(makeClean())
 
     insetPx = edges.loadPipelineConfig()["edge_inset_px"]
-    mask = edges.subjectMask(workImage)
+    mask = edges.makeSubjectMask(workImage)
     rows, cols = np.nonzero(mask)
     top, left = rows.min(), cols.min()
     assert not edgeImage[top : top + insetPx, :].any()  # 윗변 바로 안쪽
