@@ -2,7 +2,8 @@
 
 from pathlib import Path
 
-from PySide6.QtGui import QImage
+from PySide6.QtCore import QBuffer, QIODevice, QSize
+from PySide6.QtGui import QImage, QImageReader
 
 from shared.schemas import FRAME_COUNT, FRAME_SIZE_PX
 
@@ -17,13 +18,19 @@ def loadFrames(directory: str | Path) -> tuple[QImage, ...]:
     frames: list[QImage] = []
     for index in range(FRAME_COUNT):
         framePath = frameDir / f"frame_{index:02d}.png"
-        image = QImage.fromData(framePath.read_bytes(), "PNG")
-        if image.isNull():
+        buffer = QBuffer()
+        buffer.setData(framePath.read_bytes())
+        buffer.open(QIODevice.OpenModeFlag.ReadOnly)
+        reader = QImageReader(buffer, b"png")
+        if not reader.canRead():
             raise ValueError(f"PNG 프레임을 읽을 수 없습니다: {framePath}")
-        if (image.width(), image.height()) != (FRAME_SIZE_PX, FRAME_SIZE_PX):
+        if reader.size() != QSize(FRAME_SIZE_PX, FRAME_SIZE_PX):
             raise ValueError(
                 f"프레임 크기는 {FRAME_SIZE_PX}×{FRAME_SIZE_PX}px이어야 합니다: {framePath}"
             )
+        image = reader.read()
+        if image.isNull():
+            raise ValueError(f"PNG 프레임을 읽을 수 없습니다: {framePath}")
         if not image.hasAlphaChannel():
             raise ValueError(f"프레임에 알파 채널이 없습니다: {framePath}")
         frames.append(image)
