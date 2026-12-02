@@ -2,7 +2,7 @@
 
 AI 분석에 실패한 기사는 collected로 남겨 다음에 다시 분석하고, FRESH_HOURS가 지나면 AI에 보내지 않고 hidden으로 둔다.
 hidden은 그림 생성(C 호출, analyzed만 대상)과 /next(ready만 대상) 어디에도 가지 않는다.
-스케줄러가 수집 다음에 analyzePending을 부른다(연결은 #102).
+server.scheduler가 수집 다음에 analyzePending을 부른다.
 """
 
 import json

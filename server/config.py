@@ -33,7 +33,7 @@ HANGUL_MIN_RATIO = 0.3
 OG_PAGE_MAX_BYTES = 512 * 1024  # og:image는 <head>에 있어서 기사 페이지는 앞부분만 읽는다
 # og:image 주소에 이 말이 있으면 기사 사진이 아니라 언론사 로고·기본 그림으로 보고 버린다
 OG_IMAGE_SKIP_WORDS = ("logo", "default", "noimage", "no_image", "no-image", "blank")
-COLLECT_INTERVAL_MIN = 30  # 수집 주기 (스케줄러 연결은 #102)
+COLLECT_INTERVAL_MIN = 30  # 수집 주기
 
 # 분석. 제목에 이 표시가 대괄호로 붙은 기사는 뉴스가 아니라고 보고 AI 없이 거른다.
 # 대괄호 표시만 쓴다. "할인"·"수상" 같은 낱말은 진짜 뉴스에도 나와서 AI 중요도에 맡긴다.
@@ -52,3 +52,7 @@ AI_DEFAULT_IMPORTANCE = (
 HIDE_IMPORTANCE_MAX = (
     2  # 중요도가 이 값 이하인 기사는 hidden으로 두어 그림도 만들지 않고 앱에도 보내지 않는다
 )
+
+# C 호출. 프레임을 못 받은 기사는 이만큼 시도하고 failed로 둔다.
+GENERATE_MAX_ATTEMPTS = 3
+GENERATE_INTERVAL_SEC = 30  # 그림이 필요한 기사가 없을 때 C 호출 작업이 다시 확인하는 간격
