@@ -10,8 +10,8 @@ import logging
 import sqlite3
 from datetime import datetime, timedelta
 
-from server.analyze.ai import analyzeArticles
-from server.analyze.rules import ruleReason
+from server.analyzers.ai import analyzeArticles
+from server.analyzers.rules import ruleReason
 from server.config import FRESH_HOURS, HIDE_IMPORTANCE_MAX
 from server.db import KST, toDbTime
 

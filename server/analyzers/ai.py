@@ -11,7 +11,7 @@ import time
 import httpx
 from pydantic import ValidationError
 
-from server.analyze.rules import ruleReason
+from server.analyzers.rules import ruleReason
 from server.config import (
     AI_BATCH_SIZE,
     AI_DEFAULT_IMPORTANCE,

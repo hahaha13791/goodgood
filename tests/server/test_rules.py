@@ -1,8 +1,8 @@
-"""server.analyze.rules: 대괄호 표시로 광고·사진·부고 기사 거르기."""
+"""server.analyzers.rules: 대괄호 표시로 광고·사진·부고 기사 거르기."""
 
 import pytest
 
-from server.analyze.rules import ruleReason
+from server.analyzers.rules import ruleReason
 
 
 @pytest.mark.parametrize(

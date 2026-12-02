@@ -1,4 +1,4 @@
-"""server.analyze.run: collected 기사를 분석해 analyzed·hidden으로 저장. AI는 가짜로 바꾼다."""
+"""server.analyzers.run: collected 기사를 분석해 analyzed·hidden으로 저장. AI는 가짜로 바꾼다."""
 
 import json
 from datetime import datetime, timedelta
@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from server import db
-from server.analyze import run
+from server.analyzers import run
 from server.config import FRESH_HOURS
 
 

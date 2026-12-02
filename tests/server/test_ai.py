@@ -1,11 +1,11 @@
-"""server.analyze.ai: 기사 묶음을 AI에 보내고 결과를 기사 id에 붙이기. 실제 호출 없이 가짜 응답만 쓴다."""
+"""server.analyzers.ai: 기사 묶음을 AI에 보내고 결과를 기사 id에 붙이기. 실제 호출 없이 가짜 응답만 쓴다."""
 
 import json
 
 import httpx
 import pytest
 
-from server.analyze import ai
+from server.analyzers import ai
 from shared.schemas.article import NewsBase
 
 
