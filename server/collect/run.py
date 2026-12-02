@@ -1,4 +1,4 @@
-"""수집 한 번: 트렌드 RSS → 네이버 보강 → 새 기사만 사진 찾기 → DB 저장 → collect_runs 기록.
+"""수집 한 번: 트렌드 RSS → 네이버 보강 → 새 기사만 페이지 읽기(사진·요약·시각) → DB 저장 → collect_runs 기록.
 
 스케줄러가 COLLECT_INTERVAL_MIN마다 collectOnce를 부른다(연결은 #102).
 """
@@ -7,9 +7,9 @@ import logging
 import sqlite3
 from datetime import datetime
 
-from server.collect.image import fillImages
 from server.collect.naver import enrichArticles
 from server.collect.normalize import articleId
+from server.collect.page import fillFromPage
 from server.collect.trends import fetchTrends
 from server.db import KST, toDbTime
 
@@ -41,7 +41,7 @@ def collectOnce(connection: sqlite3.Connection) -> int:
         fetched = len(articles)
         if not articles:
             raise RuntimeError("가져온 기사 0건")
-        # 이미 있는 기사는 기사 페이지를 다시 받지 않도록 사진 찾기 전에 뺀다.
+        # 이미 있는 기사는 기사 페이지를 다시 받지 않도록 페이지 읽기 전에 뺀다.
         rows = {articleId(article["url"]): article for article in articles}
         known = {
             row[0]
@@ -52,7 +52,7 @@ def collectOnce(connection: sqlite3.Connection) -> int:
         newArticles = [{**a, "id": i} for i, a in rows.items() if i not in known]
         collectedAt = toDbTime(datetime.now(KST))
         with connection:
-            for article in fillImages(newArticles):
+            for article in fillFromPage(newArticles):
                 params = {
                     "summary": "",
                     "published_at": None,

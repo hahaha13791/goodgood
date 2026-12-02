@@ -35,10 +35,10 @@ def connection(tmp_path):
 
 @pytest.fixture
 def fake(monkeypatch):
-    """수집 단계를 가짜로 바꾼다. 사진 찾기에 넘어온 기사 id를 모은다."""
+    """수집 단계를 가짜로 바꾼다. 페이지 읽기에 넘어온 기사 id를 모은다."""
     imageAsked = []
 
-    def fillImages(articles):
+    def fillFromPage(articles):
         imageAsked.extend(article["id"] for article in articles)
         return [
             {**article, "image_url": article["image_url"] or "https://og.example.com/a.jpg"}
@@ -47,7 +47,7 @@ def fake(monkeypatch):
 
     monkeypatch.setattr(run, "fetchTrends", lambda: list(ARTICLES))
     monkeypatch.setattr(run, "enrichArticles", lambda articles: articles)
-    monkeypatch.setattr(run, "fillImages", fillImages)
+    monkeypatch.setattr(run, "fillFromPage", fillFromPage)
     return imageAsked
 
 
@@ -66,7 +66,7 @@ def test_inserts_only_new_articles(connection, fake):
     assert rows["https://news.example.com/chip/1"]["summary"] == ""
     assert rows["https://news.example.com/chip/1"]["published_at"] is None
 
-    # 두 번째 수집: 같은 기사는 넣지 않고 사진도 다시 찾지 않는다
+    # 두 번째 수집: 같은 기사는 넣지 않고 페이지도 다시 읽지 않는다
     fake.clear()
     assert run.collectOnce(connection) == 0
     assert fake == []
