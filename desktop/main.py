@@ -12,6 +12,8 @@ from desktop.settings.settings_store import loadSettings
 from desktop.system.do_not_disturb import FullscreenMonitor
 from desktop.system.hotkeys import HotkeyManager
 from desktop.widgets.tray_menu import SystemTray
+from shared.config import SERVER_URL
+from shared.mock import MOCK_SERVER_URL
 from shared.schemas import NextItem
 
 _MOCK_DIR = Path(__file__).resolve().parents[1] / "shared" / "mock"
@@ -20,6 +22,11 @@ _MOCK_DIR = Path(__file__).resolve().parents[1] / "shared" / "mock"
 def main() -> int:
     """메인 창, 트레이와 전역 단축키를 준비하고 Qt 이벤트 루프를 실행한다."""
     parser = argparse.ArgumentParser(description="뉴스 시각화 데스크톱 앱")
+    parser.add_argument(
+        "--server-url",
+        default=SERVER_URL,
+        help=f"상태를 조회할 서버 주소 (목업: {MOCK_SERVER_URL})",
+    )
     demo = parser.add_mutually_exclusive_group()
     demo.add_argument("--frames-dir", type=Path, help="실행 시 표시할 로컬 PNG 프레임 폴더")
     demo.add_argument("--mock-article", help="프레임과 뉴스 카드를 시연할 목업 기사 ID")
@@ -34,7 +41,7 @@ def main() -> int:
         framesDir = _MOCK_DIR / "frames" / Path(article.frames_url).name
     app = QApplication([sys.argv[0], *qtArgs])
     settings = loadSettings()
-    window = MainWindow(settings)
+    window = MainWindow(settings, serverUrl=args.server_url)
     tray = SystemTray(app, window)
     tray.settingsRequested.connect(window.showSettings)
     tray.start()

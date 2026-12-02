@@ -15,6 +15,7 @@ from desktop.settings.settings_store import CONFIG_PATH, DEFAULT_SETTINGS, AppSe
 from desktop.system.do_not_disturb import DoNotDisturbState
 from desktop.widgets.news_card import NewsCard, openArticle
 from desktop.widgets.news_hover import NewsHover
+from shared.config import SERVER_URL
 from shared.schemas import NextItem
 
 WINDOW_TITLE = "뉴스 시각화"
@@ -28,7 +29,11 @@ class MainWindow(QMainWindow):
     overlayControlsChanged = Signal()
 
     def __init__(
-        self, settings: AppSettings = DEFAULT_SETTINGS, *, configPath: Path = CONFIG_PATH
+        self,
+        settings: AppSettings = DEFAULT_SETTINGS,
+        *,
+        configPath: Path = CONFIG_PATH,
+        serverUrl: str = SERVER_URL,
     ) -> None:
         """메인 창을 초기화하고 숨겨진 오버레이를 준비한다."""
         super().__init__()
@@ -36,6 +41,7 @@ class MainWindow(QMainWindow):
         self.resize(*WINDOW_SIZE)
         self._appSettings = settings
         self._configPath = configPath
+        self._serverUrl = serverUrl
         self._settingsDialog: SettingsDialog | None = None
         self._closeToTray = False
         self._dnd = DoNotDisturbState()
@@ -67,7 +73,7 @@ class MainWindow(QMainWindow):
     def showSettings(self) -> None:
         """메인 창이 숨겨져 있어도 설정 팝업을 하나만 연다."""
         if self._settingsDialog is None:
-            dialog = SettingsDialog(self._appSettings)
+            dialog = SettingsDialog(self._appSettings, serverUrl=self._serverUrl)
             dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
             dialog.settingsRequested.connect(self._saveAppSettings)
             dialog.finished.connect(self._clearSettingsDialog)

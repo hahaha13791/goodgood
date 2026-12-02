@@ -15,7 +15,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from desktop.settings.server_status import SettingsStatus
 from desktop.settings.settings_store import ALLOWED_DISPLAY_INTERVALS, AppSettings
+from shared.config import SERVER_URL
 
 _DIALOG_MIN_WIDTH = 380
 _DIALOG_MARGINS = (16, 16, 16, 16)
@@ -27,8 +29,14 @@ class SettingsDialog(QDialog):
 
     settingsRequested = Signal(object)
 
-    def __init__(self, appSettings: AppSettings, parent: QWidget | None = None) -> None:
-        """현재 설정을 입력 항목에 표시한다."""
+    def __init__(
+        self,
+        appSettings: AppSettings,
+        parent: QWidget | None = None,
+        *,
+        serverUrl: str = SERVER_URL,
+    ) -> None:
+        """현재 설정의 입력 항목과 서버 상태 영역을 표시한다."""
         super().__init__(parent)
         self._appSettings = appSettings
         self.setWindowTitle("설정")
@@ -68,12 +76,13 @@ class SettingsDialog(QDialog):
         buttons.accepted.connect(self._requestSave)
         buttons.rejected.connect(self.reject)
 
-        self._layout = QVBoxLayout(self)
-        self._layout.setContentsMargins(*_DIALOG_MARGINS)
-        self._layout.setSpacing(_DIALOG_SPACING)
-        self._layout.addWidget(displayGroup)
-        self._layout.addWidget(self._saveError)
-        self._layout.addWidget(buttons)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(*_DIALOG_MARGINS)
+        layout.setSpacing(_DIALOG_SPACING)
+        layout.addWidget(displayGroup)
+        layout.addWidget(SettingsStatus(serverUrl, self))
+        layout.addWidget(self._saveError)
+        layout.addWidget(buttons)
 
     def showSaveError(self) -> None:
         """저장 오류를 팝업 안에 표시하고 다시 저장할 수 있도록 한다."""
