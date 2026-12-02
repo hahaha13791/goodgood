@@ -77,3 +77,17 @@ def test_db_is_ready_before_jobs_start(tempDb, tmp_path, monkeypatch):
     with TestClient(api.app) as client:
         assert client.get("/health").status_code == 200
     assert "articles" in tables
+
+
+@pytest.mark.parametrize("stopDuringCollect", [False, True])
+def test_analyze_skipped_when_server_stops_during_collect(tempDb, monkeypatch, stopDuringCollect):
+    analyzed = []
+
+    def fakeCollect(connection):
+        if stopDuringCollect:
+            scheduler.stopJobs()
+
+    monkeypatch.setattr(scheduler, "collectOnce", fakeCollect)
+    monkeypatch.setattr(scheduler, "analyzePending", analyzed.append)
+    scheduler.collectAndAnalyze()
+    assert len(analyzed) == (0 if stopDuringCollect else 1)

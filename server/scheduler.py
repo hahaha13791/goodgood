@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 # 주의: 멈춘 BackgroundScheduler는 작업 스레드 풀도 닫혀서 다시 쓰지 않고, 시작할 때마다 새로 만든다.
 _scheduler: BackgroundScheduler | None = None
-# 서버가 꺼질 때 C 호출 반복을 기사 한 건이 끝난 자리에서 멈추게 한다.
+# 서버가 꺼질 때 C 호출 반복과 수집 뒤 분석을 새로 시작하지 않게 한다.
 _stopping = threading.Event()
 
 
@@ -30,7 +30,9 @@ def collectAndAnalyze() -> None:
     # db.connect 주의대로 작업마다 따로 연결한다.
     with closing(db.connect()) as connection:
         collectOnce(connection)
-        analyzePending(connection)
+        # 수집 중에 서버가 꺼지기 시작했으면 AI 호출을 새로 시작하지 않는다. 다음 실행 때 분석한다.
+        if not _stopping.is_set():
+            analyzePending(connection)
 
 
 def generateAll() -> None:
