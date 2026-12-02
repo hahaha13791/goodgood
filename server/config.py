@@ -15,3 +15,9 @@ SCHEMA_VERSION = 1
 FRESH_HOURS = 24  # 이보다 오래전에 모은 기사는 내보내지 않는다
 SHOWN_COOLDOWN_MIN = 60  # 보여준 기사는 이 시간 동안 다시 내보내지 않는다
 SHOWN_MAX = 3  # 이만큼 보여준 기사는 더 내보내지 않는다
+
+# 수집. 처음 정한 값이고 써 보면서 조정한다.
+TRENDS_RSS_URL = "https://trends.google.com/trending/rss?geo=KR"
+TOP_KEYWORDS = 20  # 인기 검색어 상위 몇 개까지 볼지 (RSS가 이보다 적게 주면 있는 만큼)
+ARTICLES_PER_KEYWORD = 2  # 키워드 하나에서 가져올 기사 수
+HTTP_TIMEOUT_SEC = 10  # 수집 HTTP 요청 하나의 제한 시간

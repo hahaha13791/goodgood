@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<rss xmlns:atom="http://www.w3.org/2005/Atom" xmlns:ht="https://trends.google.com/trending/rss" version="2.0">
+	<channel>
+		<title>Daily Search Trends</title>
+		<item>
+			<title>첫눈</title>
+			<ht:approx_traffic>2000+</ht:approx_traffic>
+			<pubDate>Tue, 1 Dec 2026 15:50:00 -0800</pubDate>
+			<ht:news_item>
+				<ht:news_item_title>서울 첫눈 &quot;평년보다 일주일 늦어&quot;</ht:news_item_title>
+				<ht:news_item_url>https://news.example.com/snow/1</ht:news_item_url>
+				<ht:news_item_picture>https://img.example.com/snow1.jpg</ht:news_item_picture>
+				<ht:news_item_source>예시일보</ht:news_item_source>
+			</ht:news_item>
+			<ht:news_item>
+				<ht:news_item_title>출근길 첫눈에 도로 미끄러워</ht:news_item_title>
+				<ht:news_item_url>https://news.example.com/snow/2</ht:news_item_url>
+				<ht:news_item_source>예시방송</ht:news_item_source>
+			</ht:news_item>
+			<ht:news_item>
+				<ht:news_item_title>세 번째 기사는 가져오지 않는다</ht:news_item_title>
+				<ht:news_item_url>https://news.example.com/snow/3</ht:news_item_url>
+			</ht:news_item>
+		</item>
+		<item>
+			<title>반도체 수출</title>
+			<ht:news_item>
+				<ht:news_item_title></ht:news_item_title>
+				<ht:news_item_url>https://news.example.com/chip/0</ht:news_item_url>
+			</ht:news_item>
+			<ht:news_item>
+				<ht:news_item_title>반도체 수출 역대 최대</ht:news_item_title>
+				<ht:news_item_url>https://news.example.com/chip/1</ht:news_item_url>
+				<ht:news_item_source>예시경제</ht:news_item_source>
+			</ht:news_item>
+		</item>
+		<item>
+			<title>기사 없는 키워드</title>
+		</item>
+	</channel>
+</rss>
