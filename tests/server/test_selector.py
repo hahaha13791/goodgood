@@ -191,8 +191,14 @@ def test_frame_needs_all_pixel_rows(tmp_path, size, interlace):
 
 @pytest.mark.parametrize(
     "broken",
-    [b"broken", pngWith(b"not zlib"), pngWith(zlib.compress(bytes(1025 * 100)))],
-    ids=["not_png", "bad_pixels", "short_rows"],
+    [
+        b"broken",
+        pngWith(b"not zlib"),
+        pngWith(zlib.compress(bytes(1025 * 100))),
+        # 줄은 모두 풀리지만 압축 끝의 체크섬 4바이트가 없다
+        pngWith(zlib.compress(bytes(PLAIN_SIZE))[:-4]),
+    ],
+    ids=["not_png", "bad_pixels", "short_rows", "cut_stream_end"],
 )
 def test_skips_article_without_whole_frames(connection, tmp_path, monkeypatch, broken):
     monkeypatch.setattr(selector, "hasFrames", image_jobs.hasFrames)

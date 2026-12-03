@@ -71,7 +71,7 @@ def toPipelineInput(row: sqlite3.Row) -> PipelineInput:
 
 
 def hasAllRows(path: Path) -> bool:
-    """PNG 픽셀 데이터의 압축을 푼 길이가 그림 크기만큼 되는지 본다. verify()를 통과한 PNG만 넣는다.
+    """PNG 픽셀 데이터가 끝까지 풀리고 길이가 그림 크기와 맞는지 본다. verify()를 통과한 PNG만 넣는다.
 
     Pillow는 줄이 모자라도 빈 줄로 채워 열지만, A 앱(Qt)은 거절한다.
     """
@@ -90,7 +90,11 @@ def hasAllRows(path: Path) -> bool:
         if kind == b"IDAT":
             pixels += data[position + 8 : position + 8 + length]
         position += length + 12  # 길이 4 + 종류 4 + CRC 4
-    return len(zlib.decompressobj().decompress(pixels, expected)) == expected
+    decoder = zlib.decompressobj()
+    # 주의: 상한이 expected면 압축 끝 표시를 읽기 전에 멈출 수 있어 1바이트 더 준다.
+    rows = decoder.decompress(pixels, expected + 1)
+    # 줄이 다 풀려도 압축 끝이 잘렸으면(eof가 False) Qt가 거절한다.
+    return len(rows) == expected and decoder.eof
 
 
 def isPlayableFrame(path: Path) -> bool:
