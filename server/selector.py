@@ -1,18 +1,22 @@
 """/next가 내보낼 기사 한 건 고르기.
 
 후보: 준비 끝(ready), 열어본 적 없음, FRESH_HOURS 안에 모음, 보여준 지 SHOWN_COOLDOWN_MIN 지남,
-보여준 횟수 SHOWN_MAX 미만.
+보여준 횟수 SHOWN_MAX 미만, 프레임 6장이 온전함.
 순서: 안 보여준 기사 → 중요도 높은 순 → 직전에 보여준 것과 다른 카테고리 → 트렌드 순위 높은 순
 → 최신 기사.
 """
 
 import json
+import logging
 import sqlite3
 from datetime import datetime, timedelta
 
 from server.config import FRESH_HOURS, SHOWN_COOLDOWN_MIN, SHOWN_MAX
 from server.db import KST, toDbTime
+from server.services.image_jobs import hasFrames
 from shared.schemas import FrameMeta, NextItem
+
+logger = logging.getLogger(__name__)
 
 # 카테고리 다양성: 안 보여줌 여부·중요도가 같은 묶음 안에서만 직전 카테고리를 뒤로 미룬다.
 # 직전 = /next가 낸 것이 아니라 앱이 실제로 띄운(shown) 것. /next는 띄우기 전에 다시 불릴 수 있어서다.
@@ -35,7 +39,6 @@ ORDER BY COALESCE(v.shown_count, 0) > 0,
          ),
          a.trend_rank IS NULL, a.trend_rank,
          a.published_at IS NULL, a.published_at DESC
-LIMIT 1
 """
 
 
@@ -45,20 +48,29 @@ def pickNext(connection: sqlite3.Connection, now: datetime | None = None) -> Nex
     보여줌 기록은 하지 않는다. 실제로 띄웠는지는 앱이 /events의 shown으로 알려 준다.
     """
     now = now or datetime.now(KST)
-    row = connection.execute(
+    rows = connection.execute(
         NEXT_SQL,
         {
             "fresh_since": toDbTime(now - timedelta(hours=FRESH_HOURS)),
             "cooldown_until": toDbTime(now - timedelta(minutes=SHOWN_COOLDOWN_MIN)),
             "shown_max": SHOWN_MAX,
         },
-    ).fetchone()
-    return None if row is None else toNextItem(row)
+    )
+    for row in rows:
+        # ready로 저장한 뒤에 프레임이 지워지거나 깨졌을 수 있다. 그대로 내보내면 앱이 그림을 못 띄운다.
+        if hasFrames(toFrameMeta(row)):
+            return toNextItem(row)
+        logger.warning("%s 프레임이 없거나 깨져 건너뜀: %s", row["id"], row["frame_dir"])
+    return None
+
+
+def toFrameMeta(row: sqlite3.Row) -> FrameMeta:
+    """articles 행에 적힌 프레임 폴더를 FrameMeta로 바꾼다."""
+    return FrameMeta(id=row["id"], category=row["category"], frame_dir=row["frame_dir"])
 
 
 def toNextItem(row: sqlite3.Row) -> NextItem:
     """articles 행 하나를 앱에 내보낼 NextItem으로 바꾼다."""
-    frames = FrameMeta(id=row["id"], category=row["category"], frame_dir=row["frame_dir"])
     return NextItem(
         id=row["id"],
         category=row["category"],
@@ -70,5 +82,5 @@ def toNextItem(row: sqlite3.Row) -> NextItem:
         published_at=row["published_at"],
         url=row["url"],
         summary=row["summary"],
-        frames_url=frames.framesUrl(),
+        frames_url=toFrameMeta(row).framesUrl(),
     )

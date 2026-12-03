@@ -3,10 +3,13 @@
 from datetime import datetime, timedelta
 
 import pytest
+from PIL import Image
 
-from server import db
+from server import db, selector
 from server.db import KST, toDbTime
 from server.selector import pickNext
+from server.services import image_jobs
+from shared.schemas import FRAME_COUNT, FRAME_SIZE_PX
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=KST)
 
@@ -16,7 +19,9 @@ def ago(**delta) -> str:
 
 
 @pytest.fixture
-def connection(tmp_path):
+def connection(tmp_path, monkeypatch):
+    # 후보 조건과 순서만 보는 시험은 프레임 파일 없이 한다. 프레임 확인은 아래에서 따로 본다.
+    monkeypatch.setattr(selector, "hasFrames", lambda meta: True)
     return db.connect(tmp_path / "news.db")
 
 
@@ -130,3 +135,21 @@ def test_opened_only_record_does_not_set_last_category(connection):
     addArticle(connection, "0000000000000003", category="life")
     addView(connection, "0000000000000003", openedAt=ago(minutes=5))
     assert pickNext(connection, NOW).id == "0000000000000001"
+
+
+def test_skips_article_without_whole_frames(connection, tmp_path, monkeypatch):
+    monkeypatch.setattr(selector, "hasFrames", image_jobs.hasFrames)
+    monkeypatch.setattr(image_jobs, "FRAMES_DIR", tmp_path)
+    for n, importance in ((1, 5), (2, 4), (3, 3)):
+        addArticle(connection, f"{n:016x}", importance=importance)
+    # 1번은 폴더가 없고, 2번은 한 장이 깨졌고, 3번만 온전하다
+    for n in (2, 3):
+        folder = tmp_path / f"{n:016x}"
+        folder.mkdir()
+        for i in range(FRAME_COUNT):
+            Image.new("RGBA", (FRAME_SIZE_PX, FRAME_SIZE_PX)).save(folder / f"frame_{i:02d}.png")
+    (tmp_path / f"{2:016x}" / "frame_05.png").write_bytes(b"broken")
+    assert pickNext(connection, NOW).id == f"{3:016x}"
+
+    (tmp_path / f"{3:016x}" / "frame_00.png").unlink()
+    assert pickNext(connection, NOW) is None
