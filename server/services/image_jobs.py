@@ -9,6 +9,8 @@ C와의 약속상 generate()는 한 번에 한 건만 부른다. server.schedule
 import json
 import logging
 import sqlite3
+import struct
+import zlib
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -42,6 +44,19 @@ SET generate_attempts = generate_attempts + 1,
 WHERE id = :id AND status = 'analyzed'
 """
 
+# PNG 규격: 색 종류별 채널 수, 저장 순서별 (시작 x, 시작 y, 가로 간격, 세로 간격)
+PNG_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+PNG_ONE_PASS = ((0, 0, 1, 1),)
+PNG_ADAM7 = (
+    (0, 0, 8, 8),
+    (4, 0, 8, 8),
+    (0, 4, 4, 8),
+    (2, 0, 4, 4),
+    (0, 2, 2, 4),
+    (1, 0, 2, 2),
+    (0, 1, 1, 2),
+)
+
 
 def toPipelineInput(row: sqlite3.Row) -> PipelineInput:
     """articles 행 하나를 C 입력으로 바꾼다. 형식이 틀리면 ValidationError."""
@@ -55,6 +70,29 @@ def toPipelineInput(row: sqlite3.Row) -> PipelineInput:
     )
 
 
+def hasAllRows(path: Path) -> bool:
+    """PNG 픽셀 데이터의 압축을 푼 길이가 그림 크기만큼 되는지 본다. verify()를 통과한 PNG만 넣는다.
+
+    Pillow는 줄이 모자라도 빈 줄로 채워 열지만, A 앱(Qt)은 거절한다.
+    """
+    data = path.read_bytes()
+    width, height, depth, colorType, _, _, interlace = struct.unpack_from(">IIBBBBB", data, 16)
+    pixelBits = depth * PNG_CHANNELS[colorType]
+    expected = 0
+    for x, y, stepX, stepY in PNG_ADAM7 if interlace else PNG_ONE_PASS:
+        columns = len(range(x, width, stepX))
+        # 줄마다 맨 앞에 필터 종류 1바이트가 붙는다.
+        expected += len(range(y, height, stepY)) * (1 + (columns * pixelBits + 7) // 8)
+    pixels = b""
+    position, kind = 8, b""
+    while kind != b"IEND":
+        length, kind = struct.unpack_from(">I4s", data, position)
+        if kind == b"IDAT":
+            pixels += data[position + 8 : position + 8 + length]
+        position += length + 12  # 길이 4 + 종류 4 + CRC 4
+    return len(zlib.decompressobj().decompress(pixels, expected)) == expected
+
+
 def isPlayableFrame(path: Path) -> bool:
     """앱이 재생할 수 있는 프레임인지 본다: 열리는 투명 PNG이고 공통 규격(FRAME_SIZE_PX 정사각형)."""
     if not path.is_file():
@@ -62,6 +100,9 @@ def isPlayableFrame(path: Path) -> bool:
     try:
         with Image.open(path) as image:
             image.verify()  # 잘린 파일·깨진 데이터를 여기서 걸러낸다
+        # 주의: verify()는 픽셀을 풀어 보지 않고, 부른 뒤에는 load()를 못 써서 파일을 다시 연다.
+        with Image.open(path) as image:
+            image.load()
             # A 앱(Qt)은 알파 채널이 없으면 재생을 거절한다. 투명색 정보(tRNS)가 있으면 알파로 본다.
             transparency = image.info.get("transparency")
             if isinstance(transparency, bytes) and min(transparency, default=255) == 255:
@@ -69,7 +110,7 @@ def isPlayableFrame(path: Path) -> bool:
                 transparency = None
             hasAlpha = image.mode in ("RGBA", "LA", "PA") or transparency is not None
             isSquare = image.size == (FRAME_SIZE_PX, FRAME_SIZE_PX)
-            return image.format == "PNG" and isSquare and hasAlpha
+            return image.format == "PNG" and isSquare and hasAlpha and hasAllRows(path)
     except Exception:
         # Pillow는 깨진 파일 종류에 따라 OSError 말고도 여러 예외를 낸다. 어느 쪽이든 못 쓰는 프레임이다.
         logger.warning("열 수 없는 프레임: %s", path)

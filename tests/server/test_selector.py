@@ -1,5 +1,7 @@
 """server.selector: /next 후보 조건과 순서."""
 
+import struct
+import zlib
 from datetime import datetime, timedelta
 
 import pytest
@@ -137,7 +139,44 @@ def test_opened_only_record_does_not_set_last_category(connection):
     assert pickNext(connection, NOW).id == "0000000000000001"
 
 
-def test_skips_article_without_whole_frames(connection, tmp_path, monkeypatch):
+def pngWith(pixelData: bytes, interlace: int = 0) -> bytes:
+    """청크 CRC는 맞아 verify()를 통과하고, 픽셀 데이터만 원하는 값인 256x256 RGBA PNG."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        )
+
+    header = struct.pack(">IIBBBBB", FRAME_SIZE_PX, FRAME_SIZE_PX, 8, 6, 0, 0, interlace)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", pixelData)
+        + chunk(b"IEND", b"")
+    )
+
+
+# RGBA 한 줄은 필터 1바이트 + 픽셀 4바이트씩. Adam7은 7번에 나눠 (줄 수, 줄당 픽셀 수)로 저장한다.
+PLAIN_SIZE = FRAME_SIZE_PX * (1 + FRAME_SIZE_PX * 4)
+ADAM7_ROWS = ((32, 32), (32, 32), (32, 64), (64, 64), (64, 128), (128, 128), (128, 256))
+ADAM7_SIZE = sum(rows * (1 + columns * 4) for rows, columns in ADAM7_ROWS)
+
+
+@pytest.mark.parametrize(("size", "interlace"), [(PLAIN_SIZE, 0), (ADAM7_SIZE, 1)])
+def test_frame_needs_all_pixel_rows(tmp_path, size, interlace):
+    path = tmp_path / "frame_00.png"
+    path.write_bytes(pngWith(zlib.compress(bytes(size)), interlace))
+    assert image_jobs.isPlayableFrame(path)
+    path.write_bytes(pngWith(zlib.compress(bytes(size - 1)), interlace))
+    assert not image_jobs.isPlayableFrame(path)
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [b"broken", pngWith(b"not zlib"), pngWith(zlib.compress(bytes(1025 * 100)))],
+    ids=["not_png", "bad_pixels", "short_rows"],
+)
+def test_skips_article_without_whole_frames(connection, tmp_path, monkeypatch, broken):
     monkeypatch.setattr(selector, "hasFrames", image_jobs.hasFrames)
     monkeypatch.setattr(image_jobs, "FRAMES_DIR", tmp_path)
     for n, importance in ((1, 5), (2, 4), (3, 3)):
@@ -148,7 +187,7 @@ def test_skips_article_without_whole_frames(connection, tmp_path, monkeypatch):
         folder.mkdir()
         for i in range(FRAME_COUNT):
             Image.new("RGBA", (FRAME_SIZE_PX, FRAME_SIZE_PX)).save(folder / f"frame_{i:02d}.png")
-    (tmp_path / f"{2:016x}" / "frame_05.png").write_bytes(b"broken")
+    (tmp_path / f"{2:016x}" / "frame_05.png").write_bytes(broken)
     assert pickNext(connection, NOW).id == f"{3:016x}"
 
     (tmp_path / f"{3:016x}" / "frame_00.png").unlink()
