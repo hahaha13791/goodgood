@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from desktop.settings.app_rules import AppRulesEditor
 from desktop.settings.server_status import SettingsStatus
 from desktop.settings.settings_store import ALLOWED_DISPLAY_INTERVALS, AppSettings
 from shared.config import SERVER_URL
@@ -63,6 +64,7 @@ class SettingsDialog(QDialog):
         displayLayout.addRow("표시 간격", self._displayInterval)
         displayLayout.addRow(self._showOverOtherWindows)
 
+        self._appRules = AppRulesEditor(appSettings, self)
         self._saveError = QLabel("설정을 저장할 수 없습니다. 다시 시도해 주세요.", self)
         self._saveError.setObjectName("saveError")
         self._saveError.setWordWrap(True)
@@ -80,6 +82,7 @@ class SettingsDialog(QDialog):
         layout.setContentsMargins(*_DIALOG_MARGINS)
         layout.setSpacing(_DIALOG_SPACING)
         layout.addWidget(displayGroup)
+        layout.addWidget(self._appRules)
         layout.addWidget(SettingsStatus(serverUrl, self))
         layout.addWidget(self._saveError)
         layout.addWidget(buttons)
@@ -98,5 +101,7 @@ class SettingsDialog(QDialog):
                 display_enabled=self._displayEnabled.isChecked(),
                 display_interval_minutes=self._displayInterval.currentData(),
                 show_over_other_windows=self._showOverOtherWindows.isChecked(),
+                unlisted_app_action=self._appRules.unlistedAppAction(),
+                app_display_rules=self._appRules.appDisplayRules(),
             )
         )
