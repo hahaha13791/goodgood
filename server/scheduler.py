@@ -1,4 +1,4 @@
-"""주기 작업 두 개: 수집 → 분석, C 호출. 서버(api.py)가 켜질 때 시작하고 꺼질 때 멈춘다.
+"""주기 작업 두 개: 오래된 기사 지우기 → 수집 → 분석, C 호출. 서버(api.py)가 켜질 때 시작하고 꺼질 때 멈춘다.
 
 C와의 약속상 generate()는 한 번에 한 건만 부른다. C 호출 작업은 하나뿐이고 max_instances=1이라
 앞 실행이 안 끝났으면 다음 차례를 건너뛴다.
@@ -13,6 +13,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 
 from server import db
 from server.analyzers.run import analyzePending
+from server.cleanup import deleteOldArticles
 from server.collect.run import collectOnce
 from server.config import COLLECT_INTERVAL_MIN, GENERATE_INTERVAL_SEC
 from server.services.image_jobs import generateNext
@@ -26,9 +27,10 @@ _stopping = threading.Event()
 
 
 def collectAndAnalyze() -> None:
-    """수집 한 번 뒤 새로 모은 기사를 분석한다."""
+    """오래된 기사를 지우고, 수집 한 번 뒤 새로 모은 기사를 분석한다."""
     # db.connect 주의대로 작업마다 따로 연결한다.
     with closing(db.connect()) as connection:
+        deleteOldArticles(connection)
         collectOnce(connection)
         # 수집 중에 서버가 꺼지기 시작했으면 AI 호출을 새로 시작하지 않는다. 다음 실행 때 분석한다.
         if not _stopping.is_set():

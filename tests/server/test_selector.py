@@ -1,12 +1,17 @@
 """server.selector: /next 후보 조건과 순서."""
 
+import struct
+import zlib
 from datetime import datetime, timedelta
 
 import pytest
+from PIL import Image
 
-from server import db
+from server import db, selector
 from server.db import KST, toDbTime
 from server.selector import pickNext
+from server.services import image_jobs
+from shared.schemas import FRAME_COUNT, FRAME_SIZE_PX
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=KST)
 
@@ -16,7 +21,9 @@ def ago(**delta) -> str:
 
 
 @pytest.fixture
-def connection(tmp_path):
+def connection(tmp_path, monkeypatch):
+    # 후보 조건과 순서만 보는 시험은 프레임 파일 없이 한다. 프레임 확인은 아래에서 따로 본다.
+    monkeypatch.setattr(selector, "hasFrames", lambda meta: True)
     return db.connect(tmp_path / "news.db")
 
 
@@ -130,3 +137,82 @@ def test_opened_only_record_does_not_set_last_category(connection):
     addArticle(connection, "0000000000000003", category="life")
     addView(connection, "0000000000000003", openedAt=ago(minutes=5))
     assert pickNext(connection, NOW).id == "0000000000000001"
+
+
+def pngWith(pixelData: bytes, interlace: int = 0) -> bytes:
+    """청크 CRC는 맞아 verify()를 통과하고, 픽셀 데이터만 원하는 값인 256x256 RGBA PNG."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        )
+
+    header = struct.pack(">IIBBBBB", FRAME_SIZE_PX, FRAME_SIZE_PX, 8, 6, 0, 0, interlace)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", pixelData)
+        + chunk(b"IEND", b"")
+    )
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"frame_dir": None},
+        {"frame_dir": ""},
+        {"frame_dir": "generated/frames/../secret"},
+        {"category": None},
+        {"object_candidates": "not json"},
+    ],
+    ids=["null_dir", "empty_dir", "outside_dir", "null_category", "bad_json"],
+)
+def test_skips_invalid_row(connection, values):
+    addArticle(connection, f"{1:016x}", importance=5, **values)
+    assert pickNext(connection, NOW) is None
+    addArticle(connection, f"{2:016x}", importance=3)
+    assert pickNext(connection, NOW).id == f"{2:016x}"
+
+
+# RGBA 한 줄은 필터 1바이트 + 픽셀 4바이트씩. Adam7은 7번에 나눠 (줄 수, 줄당 픽셀 수)로 저장한다.
+PLAIN_SIZE = FRAME_SIZE_PX * (1 + FRAME_SIZE_PX * 4)
+ADAM7_ROWS = ((32, 32), (32, 32), (32, 64), (64, 64), (64, 128), (128, 128), (128, 256))
+ADAM7_SIZE = sum(rows * (1 + columns * 4) for rows, columns in ADAM7_ROWS)
+
+
+@pytest.mark.parametrize(("size", "interlace"), [(PLAIN_SIZE, 0), (ADAM7_SIZE, 1)])
+def test_frame_needs_all_pixel_rows(tmp_path, size, interlace):
+    path = tmp_path / "frame_00.png"
+    path.write_bytes(pngWith(zlib.compress(bytes(size)), interlace))
+    assert image_jobs.isPlayableFrame(path)
+    path.write_bytes(pngWith(zlib.compress(bytes(size - 1)), interlace))
+    assert not image_jobs.isPlayableFrame(path)
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        b"broken",
+        pngWith(b"not zlib"),
+        pngWith(zlib.compress(bytes(1025 * 100))),
+        # 줄은 모두 풀리지만 압축 끝의 체크섬 4바이트가 없다
+        pngWith(zlib.compress(bytes(PLAIN_SIZE))[:-4]),
+    ],
+    ids=["not_png", "bad_pixels", "short_rows", "cut_stream_end"],
+)
+def test_skips_article_without_whole_frames(connection, tmp_path, monkeypatch, broken):
+    monkeypatch.setattr(selector, "hasFrames", image_jobs.hasFrames)
+    monkeypatch.setattr(image_jobs, "FRAMES_DIR", tmp_path)
+    for n, importance in ((1, 5), (2, 4), (3, 3)):
+        addArticle(connection, f"{n:016x}", importance=importance)
+    # 1번은 폴더가 없고, 2번은 한 장이 깨졌고, 3번만 온전하다
+    for n in (2, 3):
+        folder = tmp_path / f"{n:016x}"
+        folder.mkdir()
+        for i in range(FRAME_COUNT):
+            Image.new("RGBA", (FRAME_SIZE_PX, FRAME_SIZE_PX)).save(folder / f"frame_{i:02d}.png")
+    (tmp_path / f"{2:016x}" / "frame_05.png").write_bytes(broken)
+    assert pickNext(connection, NOW).id == f"{3:016x}"
+
+    (tmp_path / f"{3:016x}" / "frame_00.png").unlink()
+    assert pickNext(connection, NOW) is None

@@ -24,6 +24,7 @@ from desktop.main_window import MainWindow
 from desktop.overlay_window import OverlayWindow
 from desktop.widgets import news_card
 from server import api, db
+from server.services import image_jobs
 from shared.mock import MOCK_DIR, mock_server
 from shared.schemas import FRAME_COUNT, EventIn, NextItem
 
@@ -345,6 +346,7 @@ def test_b_server_http_feed_collects_health_displays_and_persists_events(
 
     monkeypatch.setitem(api.app.dependency_overrides, api.getConnection, tempConnection)
     monkeypatch.setattr(api, "FRAMES_DIR", MOCK_DIR / "frames")
+    monkeypatch.setattr(image_jobs, "FRAMES_DIR", MOCK_DIR / "frames")
     monkeypatch.setattr(news_card.QDesktopServices, "openUrl", lambda _url: True)
     with serve(api.app) as server, runFeed(server.url, tmp_path) as (window, scheduler):
         scheduler.start()

@@ -11,6 +11,10 @@ DB_PATH = ROOT / "generated" / "server" / "news.db"
 # 표 구조를 바꾸면 1 올린다. db.initDb가 PRAGMA user_version으로 비교한다.
 SCHEMA_VERSION = 1
 
+# 수집한 지 이만큼 지난 기사는 지운다. /next는 24시간 안의 기사만 내보내지만, 너무 일찍 지우면
+# 같은 기사가 다시 수집되어 이미 열어본 기사가 또 나올 수 있어서 넉넉히 둔다.
+ARTICLE_KEEP_DAYS = 30
+
 # /next 후보 조건. 처음 정한 값이고 써 보면서 조정한다.
 FRESH_HOURS = 24  # 이보다 오래전에 모은 기사는 내보내지 않는다
 SHOWN_COOLDOWN_MIN = 60  # 보여준 기사는 이 시간 동안 다시 내보내지 않는다

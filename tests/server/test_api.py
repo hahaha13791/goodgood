@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from server import api, db
+from server.services import image_jobs
 from shared.mock import MOCK_DIR
 from shared.schemas import FrameMeta, Health, NextItem
 
@@ -63,6 +64,7 @@ def client(dbPath, monkeypatch):
 
     api.app.dependency_overrides[api.getConnection] = tempConnection
     monkeypatch.setattr(api, "FRAMES_DIR", MOCK_DIR / "frames")
+    monkeypatch.setattr(image_jobs, "FRAMES_DIR", MOCK_DIR / "frames")
     yield TestClient(api.app)
     api.app.dependency_overrides.clear()
 
@@ -86,6 +88,25 @@ def test_next_is_204_when_empty(client):
     response = client.get("/next")
     assert response.status_code == 204
     assert response.content == b""
+
+
+def test_next_is_204_when_no_frames(filled, monkeypatch, tmp_path):
+    monkeypatch.setattr(image_jobs, "FRAMES_DIR", tmp_path)
+    assert filled.get("/next").status_code == 204
+
+
+def test_next_is_204_when_frame_dir_is_null(filled, dbPath):
+    with db.connect(dbPath) as connection:
+        connection.execute("UPDATE articles SET frame_dir = NULL")
+    assert filled.get("/next").status_code == 204
+
+
+def test_feed_skips_invalid_row(filled, dbPath):
+    with db.connect(dbPath) as connection:
+        connection.execute("UPDATE articles SET frame_dir = NULL WHERE id = ?", (FIRST_ID,))
+    response = filled.get("/feed")
+    assert response.status_code == 200
+    assert {item["id"] for item in response.json()["items"]} == {item.id for item in MOCK_ITEMS[1:]}
 
 
 def test_opened_article_does_not_come_back(filled):

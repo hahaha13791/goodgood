@@ -146,6 +146,39 @@ def test_failure_is_retried_then_failed(connection, framesDir, monkeypatch, make
     assert pickNext(connection, NOW) is None
 
 
+def test_crash_during_generate_is_counted(connection, framesDir, monkeypatch, tmp_path):
+    """프로세스가 죽은 것처럼 except Exception도 지나가는 예외를 내고, 새 연결로 확인한다."""
+
+    def crash(pipelineInput: PipelineInput) -> FrameMeta:
+        raise SystemExit
+
+    monkeypatch.setattr(image_jobs, "generate", crash)
+    for attempt in range(1, GENERATE_MAX_ATTEMPTS + 1):
+        with pytest.raises(SystemExit):
+            image_jobs.generateNext(connection, NOW)
+        connection.close()
+        connection = db.connect(tmp_path / "news.db")
+        assert article(connection)["generate_attempts"] == attempt
+    assert article(connection)["status"] == "failed"
+    fake = fakeGenerate(framesDir)
+    monkeypatch.setattr(image_jobs, "generate", fake)
+    image_jobs.generateNext(connection, NOW)
+    assert fake.sent[0].id != TOP_ID  # 다음 기사로 넘어간다
+
+
+def test_success_on_last_attempt_is_ready(connection, framesDir, monkeypatch):
+    with connection:
+        connection.execute(
+            "UPDATE articles SET generate_attempts = ? WHERE id = ?",
+            (GENERATE_MAX_ATTEMPTS - 1, TOP_ID),
+        )
+    monkeypatch.setattr(image_jobs, "generate", fakeGenerate(framesDir))
+    image_jobs.generateNext(connection, NOW)
+    saved = article(connection)
+    assert (saved["status"], saved["generate_attempts"]) == ("ready", GENERATE_MAX_ATTEMPTS)
+    assert pickNext(connection, NOW).id == TOP_ID
+
+
 def test_bad_row_is_counted_and_does_not_raise(connection, framesDir, monkeypatch):
     with connection:
         connection.execute("UPDATE articles SET object_en = 'Not Valid!' WHERE id = ?", (TOP_ID,))

@@ -79,6 +79,15 @@ def test_db_is_ready_before_jobs_start(tempDb, tmp_path, monkeypatch):
     assert "articles" in tables
 
 
+def test_old_articles_are_deleted_before_collect(tempDb, monkeypatch):
+    calls = []
+    monkeypatch.setattr(scheduler, "deleteOldArticles", lambda connection: calls.append("delete"))
+    monkeypatch.setattr(scheduler, "collectOnce", lambda connection: calls.append("collect"))
+    monkeypatch.setattr(scheduler, "analyzePending", lambda connection: calls.append("analyze"))
+    scheduler.collectAndAnalyze()
+    assert calls == ["delete", "collect", "analyze"]
+
+
 @pytest.mark.parametrize("stopDuringCollect", [False, True])
 def test_analyze_skipped_when_server_stops_during_collect(tempDb, monkeypatch, stopDuringCollect):
     analyzed = []
