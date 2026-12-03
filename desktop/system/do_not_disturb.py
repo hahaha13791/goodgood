@@ -459,8 +459,9 @@ class DoNotDisturbState:
     """오버레이 제어에 필요한 방해 금지 상태를 보관한다."""
 
     def __init__(self) -> None:
-        """전체화면, 뉴스 갱신 일시정지, 자동 복구 대기 상태를 초기화한다."""
+        """자동 숨김, 뉴스 갱신 일시정지, 자동 복구 대기 상태를 초기화한다."""
         self._isFullscreen = False
+        self._isAppBlocked = False
         self._isNewsDisplayPaused = False
         self._hasPendingRestore = False
 
@@ -470,7 +471,7 @@ class DoNotDisturbState:
 
     def canShowOverlay(self) -> bool:
         """사용자가 명시적으로 오버레이를 표시할 수 있는지 반환한다."""
-        return not self._isFullscreen
+        return not (self._isFullscreen or self._isAppBlocked)
 
     def isNewsDisplayPaused(self) -> bool:
         """사용자가 새 뉴스 이미지 갱신을 일시정지했는지 반환한다."""
@@ -481,7 +482,7 @@ class DoNotDisturbState:
         self._isNewsDisplayPaused = isPaused
 
     def hasPendingRestore(self) -> bool:
-        """이번 전체화면 진입으로 숨긴 오버레이가 복구 후보인지 반환한다."""
+        """이번 자동 숨김으로 가린 오버레이가 복구 후보인지 반환한다."""
         return self._hasPendingRestore
 
     def cancelOverlayRestoration(self) -> None:
@@ -489,12 +490,24 @@ class DoNotDisturbState:
         self._hasPendingRestore = False
 
     def setFullscreen(self, isFullscreen: bool, isOverlayVisible: bool) -> bool | None:
-        """실제 오버레이에 필요한 표시 여부를 반환한다. 변경할 필요가 없으면 None."""
-        if self._isFullscreen == isFullscreen:
-            return None
+        """앱별 규칙을 유지하면서 전체화면 상태만 바꾼다."""
+        return self.setRestrictions(
+            isFullscreen=isFullscreen,
+            isAppBlocked=self._isAppBlocked,
+            isOverlayVisible=isOverlayVisible,
+        )
 
+    def setRestrictions(
+        self, *, isFullscreen: bool, isAppBlocked: bool, isOverlayVisible: bool
+    ) -> bool | None:
+        """두 제한을 한 번에 반영하고 표시를 변경해야 할 때만 새 상태를 반환한다."""
+        isPreviouslyAllowed = self.canShowOverlay()
         self._isFullscreen = isFullscreen
-        if isFullscreen:
+        self._isAppBlocked = isAppBlocked
+        isAllowed = self.canShowOverlay()
+        if isPreviouslyAllowed == isAllowed:
+            return None
+        if not isAllowed:
             self._hasPendingRestore = isOverlayVisible
             return False if isOverlayVisible else None
 

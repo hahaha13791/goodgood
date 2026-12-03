@@ -16,11 +16,14 @@ from desktop.feed.api_client import ApiError, ApiFailure, HealthClient
 from desktop.feed.scheduler import NewsScheduler
 from desktop.main_window import MainWindow
 from desktop.overlay_window import OverlayWindow
-from desktop.settings.settings_store import DEFAULT_SETTINGS
+from desktop.settings.settings_store import DEFAULT_SETTINGS, AppSettings
+from desktop.system.do_not_disturb import ForegroundState
 from shared.mock import MOCK_DIR, MOCK_SERVER_URL
 from shared.schemas import EventIn, NextItem
 
 _MINUTE_MS = 60_000
+_BLOCKED_APP_PATH = r"c:\apps\editor.exe"
+_ALLOWED_APP_PATH = r"c:\apps\viewer.exe"
 
 
 class PendingNews(QObject):
@@ -112,16 +115,19 @@ class RunningSchedule:
         assert self.window.overlayWindow.isVisible()
 
     def saveOptions(self, *, intervalMin: int = 30, isEnabled: bool = True) -> None:
-        self.window.showSettings()
-        dialog = self.window._settingsDialog
-        assert dialog is not None
-        dialog.settingsRequested.emit(
+        self.saveSettings(
             replace(
                 self.window.appSettings,
                 display_interval_minutes=intervalMin,
                 display_enabled=isEnabled,
             )
         )
+
+    def saveSettings(self, settings: AppSettings) -> None:
+        self.window.showSettings()
+        dialog = self.window._settingsDialog
+        assert dialog is not None
+        dialog.settingsRequested.emit(settings)
 
     def elapseInterval(self) -> None:
         timer = self.schedule._timer
@@ -154,6 +160,15 @@ def runningSchedule(
     finally:
         schedule.stop()
         window.close()
+
+
+@pytest.fixture
+def appRuleSchedule(runningSchedule: RunningSchedule) -> RunningSchedule:
+    run = runningSchedule
+    run.saveSettings(
+        replace(run.window.appSettings, app_display_rules=((_BLOCKED_APP_PATH, "hide"),))
+    )
+    return run
 
 
 def test_initial_request_and_default_interval_after_empty_result(
@@ -278,6 +293,81 @@ def test_fullscreen_restores_current_article_without_starting_another_request(
     assert run.window.overlayWindow.isHidden()
     run.elapseInterval()
     assert run.news.requests == 2
+
+
+@pytest.mark.parametrize("isPreparing", (False, True), ids=("news", "frames"))
+def test_switching_to_blocked_app_cancels_pending_work(
+    appRuleSchedule: RunningSchedule, isPreparing: bool
+) -> None:
+    """차단 앱에서 진행 중 요청을 취소하고 늦은 완료가 새 표시를 만들지 않는다."""
+    run = appRuleSchedule
+    if isPreparing:
+        run.news.finish(run.article)
+
+    run.window.setForegroundState(ForegroundState(executablePath=_BLOCKED_APP_PATH))
+    assert run.news.cancellations == (0 if isPreparing else 1)
+    assert run.frames.cancellations == (1 if isPreparing else 0)
+    run.news.completed.emit(run.article)
+    run.frames.completed.emit(run.directory)
+    assert run.window.overlayWindow.isHidden() and run.window.newsCard.isHidden()
+    assert run.news.requests == 1 and not run.events.events
+
+    run.window.setForegroundState(ForegroundState(executablePath=_ALLOWED_APP_PATH))
+    assert run.news.requests == 2 and run.news.isPending
+
+
+def test_overlapping_app_and_fullscreen_restrictions_restore_only_after_both_clear(
+    appRuleSchedule: RunningSchedule,
+    hoverOverlay: Callable[[OverlayWindow], None],
+) -> None:
+    """차단 원인이 바뀌어도 남은 노출과 복구 후보를 보존한다."""
+    run = appRuleSchedule
+    window = run.window
+    run.showArticle()
+    timeline = window._presentation._timeline
+    timeline.setCurrentTime(PRESENTATION_DURATION_MS // 2)
+    hoverOverlay(window.overlayWindow)
+    assert window.newsCard.isVisible()
+
+    window.setForegroundState(ForegroundState(executablePath=_BLOCKED_APP_PATH))
+    assert window.overlayWindow.isHidden() and window.newsCard.isHidden()
+    assert timeline.state() == QAbstractAnimation.State.Paused
+    assert not window.canRequestNews() and not run.events.events
+
+    window.setForegroundState(ForegroundState(isFullscreen=True, executablePath=_ALLOWED_APP_PATH))
+    assert window.overlayWindow.isHidden() and window.canHideOverlay()
+    window.setForegroundState(ForegroundState(isOwnWindow=True))
+    assert window.overlayWindow.isHidden() and window.canHideOverlay()
+    window.setForegroundState(ForegroundState(executablePath=_BLOCKED_APP_PATH))
+    assert window.overlayWindow.isHidden() and window.canHideOverlay()
+
+    window.pauseNewsDisplay()
+    window.setForegroundState(ForegroundState(executablePath=_ALLOWED_APP_PATH))
+    assert window.overlayWindow.isVisible() and not window.canRequestNews()
+    assert timeline.currentTime() == PRESENTATION_DURATION_MS // 2
+    assert run.news.requests == 1 and not run.events.events
+
+    timeline.setCurrentTime(PRESENTATION_DURATION_MS)
+    assert run.events.events == [EventIn(id=run.article.id, event="shown")]
+
+
+def test_saving_rules_uses_last_external_app_while_settings_has_focus(
+    runningSchedule: RunningSchedule,
+) -> None:
+    """설정 창에 포커스가 있는 동안에도 현재 앱의 새 규칙을 바로 적용한다."""
+    run = runningSchedule
+    window = run.window
+    run.showArticle()
+    window.setForegroundState(ForegroundState(executablePath=_ALLOWED_APP_PATH))
+    window.setForegroundState(ForegroundState(isOwnWindow=True))
+    original = window.appSettings
+    run.saveSettings(replace(original, app_display_rules=((_ALLOWED_APP_PATH, "hide"),)))
+    assert window.overlayWindow.isHidden() and window.canHideOverlay()
+
+    window.hideOverlay()
+    run.saveSettings(original)
+    assert window.overlayWindow.isHidden() and not window.canHideOverlay()
+    assert run.news.requests == 1 and not run.events.events
 
 
 def test_manual_hiding_during_fullscreen_cancels_restore_and_restarts_wait(
