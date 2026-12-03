@@ -1,7 +1,7 @@
 """C 호출 한 번: analyzed 기사 중 중요도가 가장 높은 한 건을 image_pipeline.generate()에 넘긴다.
 
-돌려받은 frame_dir에 공통 규격 프레임 6장이 있으면 ready로 저장해 /next에 나가게 한다. 없으면 시도 횟수를
-올려 다음에 다시 부르고, GENERATE_MAX_ATTEMPTS번째에도 안 되면 failed로 둔다.
+부르기 전에 시도 횟수를 올린다. 돌려받은 frame_dir에 공통 규격 프레임 6장이 있으면 ready로 저장해 /next에
+나가게 한다. 없으면 다음에 다시 부르고, GENERATE_MAX_ATTEMPTS번째에도 안 되면 failed로 둔다.
 
 C와의 약속상 generate()는 한 번에 한 건만 부른다. server.scheduler가 이 작업을 하나씩만 돌린다.
 """
@@ -30,9 +30,10 @@ WHERE status = 'analyzed' AND collected_at >= :fresh_since
 ORDER BY importance DESC, collected_at DESC
 LIMIT 1
 """
+# 마지막 시도는 부르기 전에 이미 failed로 바뀌어 있어서, 성공하면 failed에서도 ready로 올린다.
 READY_SQL = """
 UPDATE articles SET status = 'ready', frame_dir = ?, generated_at = ?
-WHERE id = ? AND status = 'analyzed'
+WHERE id = ? AND status IN ('analyzed', 'failed')
 """
 ATTEMPT_SQL = """
 UPDATE articles
@@ -90,20 +91,21 @@ def generateNext(connection: sqlite3.Connection, now: datetime | None = None) ->
     if row is None:
         return None
     articleId = row["id"]
+    # 주의: generate() 도중 프로세스가 죽으면 뒤의 코드는 돌지 않는다. 먼저 커밋해 두어야 서버를 다시
+    # 켰을 때 같은 기사에서 끝없이 죽지 않는다.
+    with connection:
+        connection.execute(ATTEMPT_SQL, {"id": articleId, "max_attempts": GENERATE_MAX_ATTEMPTS})
     try:
         meta = generate(toPipelineInput(row))
         # 다른 기사의 결과를 받으면 이 기사의 그림이라고 믿을 수 없다.
         isReady = meta.id == articleId and hasFrames(meta)
     except Exception:
-        # 기사 한 건의 오류로 워커가 멈추면 뒤 기사들도 그림을 못 받는다. 시도로 세고 넘어간다.
+        # 기사 한 건의 오류로 워커가 멈추면 뒤 기사들도 그림을 못 받는다. 시도는 이미 셌으니 넘어간다.
         logger.exception("%s 그림 생성 실패", articleId)
         isReady = False
-    with connection:
-        if isReady:
+    if isReady:
+        with connection:
             connection.execute(READY_SQL, (meta.frame_dir, toDbTime(now), articleId))
-        else:
-            logger.warning("%s 프레임을 받지 못함", articleId)
-            connection.execute(
-                ATTEMPT_SQL, {"id": articleId, "max_attempts": GENERATE_MAX_ATTEMPTS}
-            )
+    else:
+        logger.warning("%s 프레임을 받지 못함", articleId)
     return articleId
