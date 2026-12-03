@@ -58,6 +58,9 @@ def useNaver(monkeypatch, handler) -> list:
     client = httpx.Client(transport=httpx.MockTransport(record))
     monkeypatch.setattr(naver.httpx, "get", lambda url, **kwargs: client.get(url, **kwargs))
     monkeypatch.setattr(naver.time, "sleep", lambda seconds: None)
+    # config 값을 조정해도 깨지지 않게 테스트가 가정하는 값으로 고정한다
+    monkeypatch.setattr(naver, "ARTICLES_PER_KEYWORD", 2)
+    monkeypatch.setattr(naver, "NAVER_FILL_PER_KEYWORD", 2)
     return requests
 
 

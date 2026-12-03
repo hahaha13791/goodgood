@@ -117,7 +117,7 @@ def fillArticles(articles: list[dict]) -> list[dict]:
     seen = {articleId(article["url"]) for article in articles}
     counts = Counter(article["keyword"] for article in articles)
     ranks = dict(sorted({(a["trend_rank"], a["keyword"]) for a in articles}))
-    # 1차: 모자란 키워드를 2건까지(대체), 2차: 순위 순으로 더 얹기. 검색 결과는 키워드마다 한 번만 받는다.
+    # 1차: 모자란 키워드를 ARTICLES_PER_KEYWORD건까지(대체), 2차: 순위 순으로 더 얹기. 검색 결과는 키워드마다 한 번만 받는다.
     plans = [
         (r, k, ARTICLES_PER_KEYWORD - counts[k])
         for r, k in ranks.items()
