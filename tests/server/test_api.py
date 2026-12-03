@@ -101,6 +101,14 @@ def test_next_is_204_when_frame_dir_is_null(filled, dbPath):
     assert filled.get("/next").status_code == 204
 
 
+def test_feed_skips_invalid_row(filled, dbPath):
+    with db.connect(dbPath) as connection:
+        connection.execute("UPDATE articles SET frame_dir = NULL WHERE id = ?", (FIRST_ID,))
+    response = filled.get("/feed")
+    assert response.status_code == 200
+    assert {item["id"] for item in response.json()["items"]} == {item.id for item in MOCK_ITEMS[1:]}
+
+
 def test_opened_article_does_not_come_back(filled):
     seen = []
     while (response := filled.get("/next")).status_code == 200:

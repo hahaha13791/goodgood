@@ -117,12 +117,19 @@ def getHealth(connection: Connection) -> Health:
 
 @app.get("/feed")
 def getFeed(connection: Connection, limit: int = 50) -> dict:
-    """준비된 기사를 최근 수집 순으로. 본 기사·열어본 기사도 포함한다(디버깅용)."""
+    """준비된 기사를 최근 수집 순으로. 본 기사·열어본 기사도 포함하고 값이 잘못된 행은 뺀다(디버깅용)."""
     rows = connection.execute(
         "SELECT * FROM articles WHERE status = 'ready' ORDER BY collected_at DESC LIMIT ?",
         (limit,),
     )
-    return {"items": [toNextItem(row).model_dump() for row in rows]}
+    items = []
+    for row in rows:
+        try:
+            items.append(toNextItem(row).model_dump())
+        except ValueError:
+            # /next와 같은 이유로 한 행 때문에 목록 전체가 500이 되지 않게 한다.
+            logger.warning("%s 값이 잘못되어 건너뜀", row["id"], exc_info=True)
+    return {"items": items}
 
 
 if __name__ == "__main__":
