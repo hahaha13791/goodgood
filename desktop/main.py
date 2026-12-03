@@ -7,6 +7,7 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 
+from desktop.feed.scheduler import NewsScheduler
 from desktop.main_window import MainWindow
 from desktop.settings.settings_store import loadSettings
 from desktop.system.do_not_disturb import FullscreenMonitor
@@ -25,7 +26,7 @@ def main() -> int:
     parser.add_argument(
         "--server-url",
         default=SERVER_URL,
-        help=f"상태를 조회할 서버 주소 (목업: {MOCK_SERVER_URL})",
+        help=f"뉴스와 상태를 조회할 서버 주소 (목업: {MOCK_SERVER_URL})",
     )
     demo = parser.add_mutually_exclusive_group()
     demo.add_argument("--frames-dir", type=Path, help="실행 시 표시할 로컬 PNG 프레임 폴더")
@@ -51,7 +52,11 @@ def main() -> int:
     fullscreenMonitor.fullscreenChanged.connect(window.setFullscreen)
     window.show()
     fullscreenMonitor.start()
-    if framesDir is not None and window.updateNewsFrames(framesDir, article):
+    if framesDir is None:
+        scheduler = NewsScheduler(window, args.server_url)
+        app.aboutToQuit.connect(scheduler.stop)
+        scheduler.start()
+    elif window.updateNewsFrames(framesDir, article):
         window.showInitialOverlay()
     return app.exec()
 

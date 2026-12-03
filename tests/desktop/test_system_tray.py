@@ -85,6 +85,12 @@ def systemTray(
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
+@pytest.fixture
+def preparedOverlay(mainWindow: MainWindow, overlayImagePath: Path) -> None:
+    """표시 제어를 검증할 테스트에 실제 이미지를 준비한다."""
+    assert mainWindow.updateNewsImage(overlayImagePath)
+
+
 def _runUntilQuit(qtApp: QApplication, trigger: Callable[[], object]) -> int:
     """이벤트 루프에서 종료 동작을 실행하고 무한 대기를 방지한다."""
     watchdog = QTimer()
@@ -121,6 +127,7 @@ def _renderOverlay(overlay: OverlayWindow) -> QImage:
     return rendered
 
 
+@pytest.mark.usefixtures("preparedOverlay")
 @pytest.mark.parametrize("overlayVisible", (False, True), ids=("hidden", "shown"))
 def test_start_creates_visible_tray_icon_with_context_menu(
     systemTray: SystemTray,
@@ -238,6 +245,7 @@ def test_double_click_opens_hidden_or_minimized_main_window(
     assert not mainWindow.isMinimized()
 
 
+@pytest.mark.usefixtures("preparedOverlay")
 def test_opening_menu_refreshes_actions_after_external_overlay_changes(
     systemTray: SystemTray, trayIcons: list[QSystemTrayIcon], mainWindow: MainWindow
 ) -> None:
@@ -281,7 +289,9 @@ def test_overlay_actions_preserve_the_existing_overlay_in_the_background(
     showAction = _findAction(menu, "오버레이 표시")
     hideAction = _findAction(menu, "오버레이 숨기기")
     overlay = mainWindow.overlayWindow
+    assert not showAction.isEnabled() and not hideAction.isEnabled()
     overlay.setImage(imagePath)
+    assert showAction.isEnabled() and not hideAction.isEnabled()
     flags = overlay.windowFlags()
 
     for _ in range(3):
@@ -303,9 +313,12 @@ def test_overlay_actions_preserve_the_existing_overlay_in_the_background(
         assert showAction.isEnabled()
         assert not hideAction.isEnabled()
 
+    overlay.clearFrame()
+    assert not showAction.isEnabled() and not hideAction.isEnabled()
     assert trayIcons[0].isVisible()
 
 
+@pytest.mark.usefixtures("preparedOverlay")
 @pytest.mark.parametrize("overlayVisible", (False, True), ids=("hidden", "shown"))
 def test_news_actions_pause_and_resume_independently_of_window_visibility(
     systemTray: SystemTray,
@@ -427,6 +440,7 @@ def test_paused_news_updates_keep_the_current_image_until_a_new_update(
     assert _renderOverlay(overlay) == nextImage
 
 
+@pytest.mark.usefixtures("preparedOverlay")
 def test_quit_action_cleans_up_while_news_is_paused(
     qtApp: QApplication,
     systemTray: SystemTray,
@@ -504,6 +518,7 @@ def test_closing_main_window_preserves_background_loop_and_overlay_image(
     assert not trayIcons[0].isVisible()
 
 
+@pytest.mark.usefixtures("preparedOverlay")
 @pytest.mark.parametrize(
     ("mainWindowVisible", "overlayVisible"),
     (
@@ -526,6 +541,7 @@ def test_quit_action_exits_and_cleans_up_tray_and_overlay(
         mainWindow.show()
     mainWindow.showOverlay()
     overlay = mainWindow.overlayWindow
+    assert overlay.isVisible()
     if not overlayVisible:
         mainWindow.hideOverlay()
     assert overlay.isVisible() == overlayVisible
@@ -545,6 +561,7 @@ def test_quit_action_exits_and_cleans_up_tray_and_overlay(
     assert not isValid(menu)
 
 
+@pytest.mark.usefixtures("preparedOverlay")
 def test_unsupported_system_tray_keeps_normal_close_and_overlay_cleanup(
     qtApp: QApplication,
     systemTray: SystemTray,
@@ -565,6 +582,7 @@ def test_unsupported_system_tray_keeps_normal_close_and_overlay_cleanup(
     assert qtApp.quitOnLastWindowClosed()
     mainWindow.show()
     mainWindow.showOverlay()
+    assert mainWindow.overlayWindow.isVisible()
     closeEvents = CloseEventCounter(mainWindow.overlayWindow)
 
     assert _runUntilQuit(qtApp, mainWindow.close) == 0
@@ -573,6 +591,7 @@ def test_unsupported_system_tray_keeps_normal_close_and_overlay_cleanup(
     assert closeEvents.count == 1
 
 
+@pytest.mark.usefixtures("preparedOverlay")
 def test_failed_tray_start_cleans_up_partial_resources_and_keeps_normal_close(
     qtApp: QApplication,
     systemTray: SystemTray,
@@ -609,6 +628,7 @@ def test_failed_tray_start_cleans_up_partial_resources_and_keeps_normal_close(
     assert qtApp.quitOnLastWindowClosed()
     mainWindow.show()
     mainWindow.showOverlay()
+    assert mainWindow.overlayWindow.isVisible()
 
     assert _runUntilQuit(qtApp, mainWindow.close) == 0
     assert mainWindow.overlayWindow.isHidden()
@@ -636,6 +656,7 @@ def test_repeated_start_and_stop_do_not_duplicate_tray_resources(
         assert not isValid(menu)
 
 
+@pytest.mark.usefixtures("preparedOverlay")
 def test_stopped_tray_disconnects_overlay_updates(
     systemTray: SystemTray,
     trayIcons: list[QSystemTrayIcon],
@@ -654,6 +675,7 @@ def test_stopped_tray_disconnects_overlay_updates(
     assert not isValid(menu)
 
     mainWindow.showOverlay()
+    assert mainWindow.overlayWindow.isVisible()
     mainWindow.setFullscreen(True)
     assert mainWindow.overlayWindow.isHidden()
     assert errors == []

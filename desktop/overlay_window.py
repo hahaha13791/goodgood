@@ -11,6 +11,7 @@ class OverlayWindow(QWidget):
     """부모 위젯 없이 생성되는 투명한 최상위 창."""
 
     visibilityChanged = Signal(bool)
+    frameAvailabilityChanged = Signal()
 
     def __init__(self) -> None:
         """이미 생성된 QApplication에서 포커스를 받지 않는 투명 창을 초기화한다."""
@@ -65,14 +66,29 @@ class OverlayWindow(QWidget):
 
     def setFrame(self, image: QImage) -> None:
         """디코딩된 프레임을 같은 오버레이에 그린다."""
+        hasPreviousFrame = self.hasFrame()
         self._image = image
         if self.size() != image.size():
             self.resize(image.size())
         self.update()
+        if hasPreviousFrame != self.hasFrame():
+            self.frameAvailabilityChanged.emit()
+
+    def hasFrame(self) -> bool:
+        """표시할 이미지가 준비되어 있는지 반환한다."""
+        return not self._image.isNull()
+
+    def clearFrame(self) -> None:
+        """다음 표시가 준비될 때까지 이전 뉴스 이미지를 지운다."""
+        if not self.hasFrame():
+            return
+        self._image = QImage()
+        self.update()
+        self.frameAvailabilityChanged.emit()
 
     def paintEvent(self, event: QPaintEvent) -> None:
         """현재 이미지를 오버레이에 그린다."""
-        if self._image.isNull():
+        if not self.hasFrame():
             return
 
         with QPainter(self) as painter:
