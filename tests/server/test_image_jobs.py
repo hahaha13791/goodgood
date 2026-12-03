@@ -99,6 +99,23 @@ def article(connection, articleId: str = TOP_ID) -> dict:
     return dict(connection.execute("SELECT * FROM articles WHERE id = ?", (articleId,)).fetchone())
 
 
+def test_generated_at_is_after_generate(connection, framesDir, monkeypatch):
+    finishedAt = NOW + timedelta(seconds=60)
+    fake = fakeGenerate(framesDir)
+
+    class Clock(datetime):
+        """generate()를 부르기 전에는 NOW, 부른 뒤에는 finishedAt인 시계."""
+
+        @classmethod
+        def now(cls, tz=None):
+            return finishedAt if fake.sent else NOW
+
+    monkeypatch.setattr(image_jobs, "datetime", Clock)
+    monkeypatch.setattr(image_jobs, "generate", fake)
+    image_jobs.generateNext(connection)
+    assert article(connection)["generated_at"] == db.toDbTime(finishedAt)
+
+
 def test_picks_most_important_fresh_analyzed(connection, framesDir, monkeypatch):
     fake = fakeGenerate(framesDir)
     monkeypatch.setattr(image_jobs, "generate", fake)
@@ -117,7 +134,6 @@ def test_six_frames_make_article_ready_for_next(connection, framesDir, monkeypat
     saved = article(connection)
     assert saved["status"] == "ready"
     assert saved["frame_dir"] == f"generated/frames/{TOP_ID}"
-    assert saved["generated_at"] == db.toDbTime(NOW)
     assert pickNext(connection, NOW).frames_url == f"/frames/{TOP_ID}/"
 
 
