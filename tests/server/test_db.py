@@ -34,6 +34,15 @@ def test_connect_twice_keeps_data(tmp_path):
     assert (row["status"], row["object_candidates"]) == ("collected", "[]")
 
 
+def test_connect_works_while_another_connection_writes(tmp_path):
+    path = tmp_path / "news.db"
+    writer = db.connect(path)
+    writer.execute("BEGIN IMMEDIATE")
+    reader = db.connect(path)  # 쓰기 잠금이 필요하면 5초 뒤 database is locked
+    assert reader.execute("SELECT COUNT(*) FROM articles").fetchone()[0] == 0
+    writer.rollback()
+
+
 def test_unknown_status_is_rejected(tmp_path):
     connection = db.connect(tmp_path / "news.db")
     with pytest.raises(sqlite3.IntegrityError):

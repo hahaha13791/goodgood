@@ -102,6 +102,9 @@ def initDb(connection: sqlite3.Connection) -> None:
         "SELECT user_version, EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'articles')"
         " FROM pragma_user_version"
     ).fetchone()
+    if version == SCHEMA_VERSION:
+        # 이미 만든 DB에는 쓰지 않는다. 쓰면 다른 작업이 저장하는 동안 읽기 요청까지 잠금을 기다린다.
+        return
     if version > SCHEMA_VERSION:
         raise RuntimeError(f"DB 버전 {version}이 코드 버전 {SCHEMA_VERSION}보다 새로움")
     # 버전 0은 새 파일의 기본값이라 표가 있을 때만 옛 DB로 본다.
