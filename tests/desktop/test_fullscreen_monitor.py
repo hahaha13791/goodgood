@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 from desktop import main as desktop_main
 from desktop.system import do_not_disturb
-from desktop.system.do_not_disturb import FullscreenMonitor
+from desktop.system.do_not_disturb import ForegroundState, FullscreenMonitor
 from desktop.system.hotkeys import HotkeyManager
 
 
@@ -18,8 +18,8 @@ def monitorWithDetector(
     qtApp: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[tuple[FullscreenMonitor, Mock]]:
     """Win32 조회 결과를 대신 제공하고 테스트 뒤 타이머를 중지한다."""
-    detector = Mock(return_value=False)
-    monkeypatch.setattr(do_not_disturb, "isForegroundFullscreen", detector)
+    detector = Mock(return_value=ForegroundState())
+    monkeypatch.setattr(do_not_disturb, "_readForegroundState", detector)
     monitor = FullscreenMonitor(qtApp)
     yield monitor, detector
     monitor.stop()
@@ -31,7 +31,7 @@ def test_start_checks_immediately_and_is_idempotent(
 ) -> None:
     """첫 조회를 바로 하고, 시작을 반복해도 추가 조회하지 않는다."""
     monitor, detector = monitorWithDetector
-    detector.return_value = initialFullscreen
+    detector.return_value = ForegroundState(isFullscreen=initialFullscreen)
     states: list[bool] = []
     monitor.fullscreenChanged.connect(states.append)
     timer = monitor.findChild(QTimer)
@@ -54,7 +54,9 @@ def test_timer_reports_only_fullscreen_transitions(
 ) -> None:
     """같은 결과를 무시하고 창 전환이나 종료로 바뀐 결과를 알린다."""
     monitor, detector = monitorWithDetector
-    detector.side_effect = [False, False, True, True, False, False]
+    detector.side_effect = [
+        ForegroundState(isFullscreen=value) for value in (False, False, True, True, False, False)
+    ]
     states: list[tuple[bool, bool]] = []
     monitor.fullscreenChanged.connect(lambda value: states.append((value, monitor.isFullscreen())))
     timer = monitor.findChild(QTimer)
@@ -73,7 +75,7 @@ def test_stop_prevents_further_checks_and_can_restart(
 ) -> None:
     """중지를 반복해도 안전하고 재시작 시 현재 상태를 바로 읽는다."""
     monitor, detector = monitorWithDetector
-    detector.return_value = True
+    detector.return_value = ForegroundState(isFullscreen=True)
     states: list[bool] = []
     monitor.fullscreenChanged.connect(states.append)
     timer = monitor.findChild(QTimer)
@@ -83,7 +85,7 @@ def test_stop_prevents_further_checks_and_can_restart(
     monitor.start()
     monitor.stop()
     monitor.stop()
-    detector.return_value = False
+    detector.return_value = ForegroundState()
     timer.timeout.emit()
 
     assert not timer.isActive()
@@ -112,15 +114,15 @@ def test_main_polls_on_the_gui_thread_and_stops_on_app_quit(
         monitors.append(monitor)
         return monitor
 
-    def detect() -> bool:
+    def detect() -> ForegroundState:
         detectorThreads.append(QThread.currentThread())
         if len(detectorThreads) == 2:
             timer = monitors[0].findChild(QTimer)
             observedActive.append(timer is not None and timer.isActive())
             qtApp.quit()
-        return True
+        return ForegroundState(isFullscreen=True)
 
-    monkeypatch.setattr(do_not_disturb, "isForegroundFullscreen", detect)
+    monkeypatch.setattr(do_not_disturb, "_readForegroundState", detect)
     monkeypatch.setattr(do_not_disturb, "_POLL_INTERVAL_MS", 1)
     monkeypatch.setattr(desktop_main, "QApplication", lambda _argv: qtApp)
     monkeypatch.setattr(desktop_main, "FullscreenMonitor", createMonitor)
