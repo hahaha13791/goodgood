@@ -95,6 +95,12 @@ def test_next_is_204_when_no_frames(filled, monkeypatch, tmp_path):
     assert filled.get("/next").status_code == 204
 
 
+def test_next_is_204_when_frame_dir_is_null(filled, dbPath):
+    with db.connect(dbPath) as connection:
+        connection.execute("UPDATE articles SET frame_dir = NULL")
+    assert filled.get("/next").status_code == 204
+
+
 def test_opened_article_does_not_come_back(filled):
     seen = []
     while (response := filled.get("/next")).status_code == 200:

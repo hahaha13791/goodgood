@@ -58,8 +58,13 @@ def pickNext(connection: sqlite3.Connection, now: datetime | None = None) -> Nex
     )
     for row in rows:
         # ready로 저장한 뒤에 프레임이 지워지거나 깨졌을 수 있다. 그대로 내보내면 앱이 그림을 못 띄운다.
-        if hasFrames(toFrameMeta(row)):
-            return toNextItem(row)
+        try:
+            if hasFrames(toFrameMeta(row)):
+                return toNextItem(row)
+        except ValueError:
+            # pydantic 검증 실패와 JSON 오류 모두 ValueError다. 한 행이 잘못됐다고 /next가 500을 내면 안 된다.
+            logger.warning("%s 값이 잘못되어 건너뜀", row["id"], exc_info=True)
+            continue
         logger.warning("%s 프레임이 없거나 깨져 건너뜀: %s", row["id"], row["frame_dir"])
     return None
 

@@ -156,6 +156,24 @@ def pngWith(pixelData: bytes, interlace: int = 0) -> bytes:
     )
 
 
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"frame_dir": None},
+        {"frame_dir": ""},
+        {"frame_dir": "generated/frames/../secret"},
+        {"category": None},
+        {"object_candidates": "not json"},
+    ],
+    ids=["null_dir", "empty_dir", "outside_dir", "null_category", "bad_json"],
+)
+def test_skips_invalid_row(connection, values):
+    addArticle(connection, f"{1:016x}", importance=5, **values)
+    assert pickNext(connection, NOW) is None
+    addArticle(connection, f"{2:016x}", importance=3)
+    assert pickNext(connection, NOW).id == f"{2:016x}"
+
+
 # RGBA 한 줄은 필터 1바이트 + 픽셀 4바이트씩. Adam7은 7번에 나눠 (줄 수, 줄당 픽셀 수)로 저장한다.
 PLAIN_SIZE = FRAME_SIZE_PX * (1 + FRAME_SIZE_PX * 4)
 ADAM7_ROWS = ((32, 32), (32, 32), (32, 64), (64, 64), (64, 128), (128, 128), (128, 256))
