@@ -6,6 +6,7 @@
 import httpx
 import pytest
 
+from server import config
 from server.collect import naver
 
 TREND = [
@@ -108,6 +109,19 @@ def test_enough_articles_skips_search(monkeypatch):
     requests = useNaver(monkeypatch, lambda request: httpx.Response(200, json=NAVER_JSON))
     monkeypatch.setattr(naver, "COLLECT_TARGET", 1)
     assert naver.fillArticles(TREND) == TREND
+    assert requests == []
+
+
+def test_default_config_does_not_repeat_keyword(monkeypatch):
+    requests = useNaver(monkeypatch, lambda request: httpx.Response(200, json=NAVER_JSON))
+    for name in ("ARTICLES_PER_KEYWORD", "COLLECT_TARGET", "NAVER_FILL_PER_KEYWORD"):
+        monkeypatch.setattr(naver, name, getattr(config, name))
+    # 외국어 키워드 하나가 빠져 9건만 남은 수집
+    articles = [
+        {**TREND[0], "keyword": f"키워드{n}", "trend_rank": n, "url": f"https://example.com/{n}"}
+        for n in range(1, 10)
+    ]
+    assert naver.fillArticles(articles) == articles
     assert requests == []
 
 

@@ -123,7 +123,8 @@ def fillArticles(articles: list[dict]) -> list[dict]:
         for r, k in ranks.items()
         if counts[k] < ARTICLES_PER_KEYWORD
     ]
-    plans += [(r, k, NAVER_FILL_PER_KEYWORD) for r, k in ranks.items()]
+    if NAVER_FILL_PER_KEYWORD:  # 0이면 더하지 않을 기사를 검색하느라 호출만 쓴다
+        plans += [(r, k, NAVER_FILL_PER_KEYWORD) for r, k in ranks.items()]
     found: dict[str, list[dict]] = {}
     for rank, keyword, want in plans:
         if shortage <= 0:
