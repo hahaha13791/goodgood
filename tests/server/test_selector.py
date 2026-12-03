@@ -62,6 +62,16 @@ def test_returns_next_item(connection):
     assert item.object_candidates == ["road"]
 
 
+def test_published_after_collected_is_unknown(connection):
+    addArticle(connection, "0000000000000001", published_at=ago(hours=-8))
+    addArticle(connection, "0000000000000002", published_at=ago(hours=1))
+    assert pickNext(connection, NOW).id == "0000000000000002"
+    # 저장된 미래 시각이 지난 뒤에도 믿지 않는다
+    assert pickNext(connection, NOW + timedelta(hours=9)).id == "0000000000000002"
+    addView(connection, "0000000000000002", openedAt=ago(hours=0))
+    assert pickNext(connection, NOW).published_at is None
+
+
 def test_no_candidate_returns_none(connection):
     addArticle(connection, "0000000000000001", status="analyzed")
     addArticle(connection, "0000000000000002", status="hidden")
