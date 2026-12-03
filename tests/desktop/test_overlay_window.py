@@ -201,13 +201,19 @@ def test_main_window_prepares_hidden_standalone_overlay(mainWindow: MainWindow) 
     assert not overlay.testAttribute(Qt.WidgetAttribute.WA_QuitOnClose)
 
     mainWindow.show()
+    mainWindow.showInitialOverlay()
+    mainWindow.showOverlay()
     assert overlay.isHidden()
+    assert not mainWindow.canShowOverlay()
 
 
-def test_main_window_reuses_overlay_across_show_and_hide(mainWindow: MainWindow) -> None:
+def test_main_window_reuses_overlay_across_show_and_hide(
+    mainWindow: MainWindow, pngPath: Path
+) -> None:
     """표시와 숨김을 반복 호출해도 같은 오버레이를 사용하는지 확인한다."""
     overlay = mainWindow.overlayWindow
     mainWindow.show()
+    assert mainWindow.updateNewsImage(pngPath)
 
     for _ in range(3):
         mainWindow.showOverlay()
@@ -237,9 +243,12 @@ def test_showing_hidden_overlay_keeps_image(mainWindow: MainWindow, pngPath: Pat
 
 
 @pytest.mark.parametrize("showOverlay", (True, False), ids=("shown", "hidden"))
-def test_closing_main_window_also_closes_overlay(mainWindow: MainWindow, showOverlay: bool) -> None:
+def test_closing_main_window_also_closes_overlay(
+    mainWindow: MainWindow, pngPath: Path, showOverlay: bool
+) -> None:
     """표시와 숨김 이후 메인 창을 닫으면 오버레이도 닫히는지 확인한다."""
     mainWindow.show()
+    assert mainWindow.updateNewsImage(pngPath)
     mainWindow.showOverlay()
     mainWindow.hideOverlay()
     if showOverlay:
@@ -255,10 +264,11 @@ def test_closing_main_window_also_closes_overlay(mainWindow: MainWindow, showOve
 
 
 def test_direct_application_exit_closes_overlay(
-    mainWindow: MainWindow, qtApp: QApplication
+    mainWindow: MainWindow, qtApp: QApplication, pngPath: Path
 ) -> None:
     """앱이 메인 창을 닫지 않고 직접 종료해도 오버레이가 닫히는지 확인한다."""
     mainWindow.show()
+    assert mainWindow.updateNewsImage(pngPath)
     mainWindow.showOverlay()
     assert mainWindow.overlayWindow.isVisible()
     QTimer.singleShot(0, lambda: qtApp.exit(5))

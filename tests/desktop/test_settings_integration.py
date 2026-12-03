@@ -48,10 +48,11 @@ def _saveDialog(dialog: SettingsDialog) -> None:
 
 
 def test_settings_save_updates_running_window_and_survives_restart(
-    settingsWindow: MainWindow, tmp_path: Path
+    settingsWindow: MainWindow, tmp_path: Path, overlayImagePath: Path
 ) -> None:
     """뉴스 표시를 끄고 저장한 값이 열린 앱과 다음 시작 시의 기본 상태에 적용된다."""
     window = settingsWindow
+    assert window.updateNewsImage(overlayImagePath)
     window.showOverlay()
     assert window.overlayWindow.isVisible()
     dialog = _openSettings(window)
@@ -89,6 +90,10 @@ def test_settings_save_updates_running_window_and_survives_restart(
         dialog = _openSettings(restarted)
         dialog.findChild(QCheckBox, "displayEnabled").setChecked(True)
         _saveDialog(dialog)
+        restarted.showOverlay()
+        assert restarted.overlayWindow.isHidden()
+        assert not restarted.canShowOverlay()
+        assert restarted.updateNewsImage(overlayImagePath)
         assert restarted.canShowOverlay()
         restarted.showOverlay()
         assert restarted.overlayWindow.isVisible()
@@ -146,9 +151,12 @@ def test_settings_change_layer_preserves_visible_overlay_and_focus_flags(
         assert surface.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
 
 
-def test_settings_disable_discards_fullscreen_restore(settingsWindow: MainWindow) -> None:
+def test_settings_disable_discards_fullscreen_restore(
+    settingsWindow: MainWindow, overlayImagePath: Path
+) -> None:
     """전체화면 중 뉴스 표시를 끄면 앞서 숨겨진 오버레이의 복구 예약도 지운다."""
     window = settingsWindow
+    assert window.updateNewsImage(overlayImagePath)
     window.showOverlay()
     window.setFullscreen(True)
     assert window.canHideOverlay()

@@ -257,6 +257,7 @@ def test_native_filter_ignores_unrelated_and_unregistered_messages(
 def test_hotkey_collision_warns_and_keeps_the_existing_tray_actions_available(
     qtApp: QApplication,
     mainWindow: MainWindow,
+    overlayImagePath: Path,
     hotkeyManager: HotkeyManager,
     user32Mock: Mock,
     nativeFilterSpies: tuple[Mock, Mock],
@@ -264,6 +265,7 @@ def test_hotkey_collision_warns_and_keeps_the_existing_tray_actions_available(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """충돌을 알리고 다른 키를 등록하지 않으며 기존 트레이 기능을 사용할 수 있다."""
+    assert mainWindow.updateNewsImage(overlayImagePath)
     user32Mock.RegisterHotKey.return_value = False
     getLastError = Mock(return_value=1409)
     monkeypatch.setattr(ctypes, "get_last_error", getLastError, raising=False)
@@ -295,6 +297,7 @@ def test_hotkey_collision_warns_and_keeps_the_existing_tray_actions_available(
         menu = icon.contextMenu()
         assert menu is not None
         actions = {action.text(): action for action in menu.actions()}
+        assert actions["오버레이 표시"].isEnabled()
         actions["오버레이 표시"].trigger()
         assert mainWindow.overlayWindow.isVisible()
         actions["뉴스 표시 일시정지"].trigger()
@@ -318,6 +321,7 @@ def test_hotkey_collision_warns_and_keeps_the_existing_tray_actions_available(
 def test_main_reads_saved_shortcut_and_releases_registration_on_the_gui_thread(
     qtApp: QApplication,
     tmp_path: Path,
+    overlayImagePath: Path,
     monkeypatch: pytest.MonkeyPatch,
     user32Mock: Mock,
     nativeFilterSpies: tuple[Mock, Mock],
@@ -330,6 +334,7 @@ def test_main_reads_saved_shortcut_and_releases_registration_on_the_gui_thread(
     loader = Mock(side_effect=lambda: loadSettings(configPath))
     monkeypatch.setattr(desktop_main, "loadSettings", loader)
     monkeypatch.setattr(desktop_main, "QApplication", lambda _argv: qtApp)
+    monkeypatch.setattr(desktop_main.NewsScheduler, "start", lambda _scheduler: None)
     monkeypatch.setattr(QSystemTrayIcon, "isSystemTrayAvailable", lambda: False)
     install, remove = nativeFilterSpies
     callThreads: list[QThread] = []
@@ -351,6 +356,7 @@ def test_main_reads_saved_shortcut_and_releases_registration_on_the_gui_thread(
                 if isinstance(widget, MainWindow) and widget.isVisible()
             )
             overlay = window.overlayWindow
+            assert window.updateNewsImage(overlayImagePath)
             wasHidden = overlay.isHidden()
             manager = install.call_args.args[0]
             hotkeyId = user32Mock.RegisterHotKey.call_args.args[1]
