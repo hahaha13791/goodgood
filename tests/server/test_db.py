@@ -71,14 +71,24 @@ def test_older_db_stops_without_change(tmp_path, monkeypatch, version):
     raw.execute(f"PRAGMA user_version = {version}")
     raw.commit()
     monkeypatch.setattr(db, "SCHEMA_VERSION", SCHEMA_VERSION + 1)
+    # 다른 연결이 쓰는 중이어도 잠금 오류가 아니라 안내가 나와야 한다
+    raw.execute("BEGIN IMMEDIATE")
     with pytest.raises(RuntimeError) as errorInfo:
         db.connect(path)
+    raw.rollback()
     assert "news.db" in str(errorInfo.value)
     assert "옮기거나 지운" in str(errorInfo.value)
     assert raw.execute("PRAGMA user_version").fetchone()[0] == version
+    assert raw.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
     assert raw.execute("SELECT * FROM articles").fetchall() == [("old",)]
     assert raw.execute("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'").fetchone()[0] == 1
     raw.close()
+    path.rename(tmp_path / "moved.db")  # 거절한 연결이 닫혀야 Windows에서 옮길 수 있다
+
+
+def test_connect_uses_wal(tmp_path):
+    connection = db.connect(tmp_path / "news.db")
+    assert connection.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
 
 
 def test_failed_creation_leaves_no_tables(tmp_path, monkeypatch):

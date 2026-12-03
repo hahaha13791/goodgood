@@ -88,10 +88,17 @@ def connect(dbPath: Path = DB_PATH) -> sqlite3.Connection:
     # FastAPI는 의존성과 엔드포인트를 다른 스레드에서 부를 수 있다. 차례로만 쓰므로 스레드 검사를 끈다.
     connection = sqlite3.connect(dbPath, check_same_thread=False)
     connection.row_factory = sqlite3.Row
-    # WAL: 워커가 쓰는 동안에도 API가 읽을 수 있게 한다.
-    connection.execute("PRAGMA journal_mode = WAL")
-    connection.execute("PRAGMA foreign_keys = ON")
-    initDb(connection)
+    try:
+        # 주의: journal_mode는 파일을 바꾸므로 버전 확인 뒤에 둔다. 먼저 하면 거절할 DB도 바뀌고,
+        # 다른 연결이 쓰는 중이면 해결 방법 대신 database is locked가 난다.
+        initDb(connection)
+        # WAL: 워커가 쓰는 동안에도 API가 읽을 수 있게 한다.
+        connection.execute("PRAGMA journal_mode = WAL")
+        connection.execute("PRAGMA foreign_keys = ON")
+    except Exception:
+        # 열어 둔 채로 두면 Windows에서 안내대로 DB 파일을 옮기거나 지울 수 없다.
+        connection.close()
+        raise
     return connection
 
 
