@@ -61,4 +61,3 @@ git diff --check
 ```powershell
 python -m pytest -q tests/desktop/test_feed_integration.py
 ```
-
