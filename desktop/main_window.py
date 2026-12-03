@@ -320,5 +320,7 @@ class MainWindow(QMainWindow):
             return
         isOpened = openArticle(article.url)
         self._newsCard.setOpenError(not isOpened)
-        if isOpened and self._scheduledArticle is article:
+        if not isOpened:
+            _LOGGER.warning("기사 원문을 열지 못했습니다. 기사 ID %s", article.id)
+        elif self._scheduledArticle is article:
             self.newsArticleOpened.emit(article)
