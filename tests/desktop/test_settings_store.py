@@ -14,7 +14,9 @@ from desktop.settings import settings_store
 from desktop.settings.settings_store import (
     DEFAULT_SETTINGS,
     AppSettings,
+    appDisplayAction,
     loadSettings,
+    normalizeExecutablePath,
     saveSettings,
     validateSettings,
 )
@@ -24,13 +26,20 @@ EXPECTED_DEFAULTS = {
     "display_interval_minutes": 30,
     "show_over_other_windows": True,
     "toggle_hotkey": "Ctrl+Alt+N",
+    "unlisted_app_action": "show",
+    "app_display_rules": (),
 }
 CUSTOM_SETTINGS = AppSettings(
     display_enabled=False,
     display_interval_minutes=60,
     show_over_other_windows=False,
     toggle_hotkey="Ctrl+Shift+한글",
+    unlisted_app_action="hide",
+    app_display_rules=((r"c:\tools\editor.exe", "show"), (r"d:\tools\player.exe", "hide")),
 )
+CUSTOM_CONFIG = asdict(CUSTOM_SETTINGS) | {
+    "app_display_rules": [list(rule) for rule in CUSTOM_SETTINGS.app_display_rules]
+}
 ORIGINAL_CONFIG = b'{"display_enabled": true}\n'
 INVALID_FIELD_VALUES = (
     pytest.param("display_enabled", 0, id="display-enabled-int"),
@@ -41,6 +50,10 @@ INVALID_FIELD_VALUES = (
     pytest.param("toggle_hotkey", 1, id="hotkey-int"),
     pytest.param("toggle_hotkey", "", id="hotkey-empty"),
     pytest.param("toggle_hotkey", " \t\n", id="hotkey-whitespace"),
+    pytest.param("unlisted_app_action", "invalid", id="default-app-action"),
+    pytest.param("unlisted_app_action", True, id="default-app-action-bool"),
+    pytest.param("app_display_rules", None, id="null-app-rules"),
+    pytest.param("app_display_rules", {}, id="object-app-rules"),
 )
 
 
@@ -101,6 +114,17 @@ def test_load_partial_config_fills_missing_fields(configPath: Path) -> None:
 
     assert loadSettings(configPath) == replace(
         DEFAULT_SETTINGS, display_enabled=False, display_interval_minutes=15
+    )
+
+
+def test_load_previous_settings_with_default_app_rules(configPath: Path) -> None:
+    """앱 규칙이 없는 이전 버전 설정의 기존 값을 유지한다."""
+    values = CUSTOM_CONFIG.copy()
+    del values["unlisted_app_action"], values["app_display_rules"]
+    configPath.write_text(json.dumps(values), encoding="utf-8")
+
+    assert loadSettings(configPath) == replace(
+        CUSTOM_SETTINGS, unlisted_app_action="show", app_display_rules=()
     )
 
 
@@ -172,6 +196,81 @@ def test_load_invalid_field_keeps_other_values(
     assert configPath.read_bytes() == sourceBytes
 
 
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    (
+        ("C:/Program Files/Team/../Editor.EXE", r"c:\program files\editor.exe"),
+        (r"D:\한글\Tools\.\Player.exe", r"d:\한글\tools\player.exe"),
+        ("//OFFICE/Media/Tools/Player.ExE", r"\\office\media\tools\player.exe"),
+    ),
+)
+def test_normalize_executable_path(path: str, expected: str) -> None:
+    """드라이브와 UNC 실행 파일 경로를 같은 형식으로 맞춘다."""
+    assert normalizeExecutablePath(path) == expected
+    assert normalizeExecutablePath(expected) == expected
+
+
+@pytest.mark.parametrize(
+    "path",
+    (
+        "",
+        "editor.exe",
+        "C:editor.exe",
+        r"\Tools\editor.exe",
+        "/usr/bin/editor.exe",
+        "C:/editor.dll",
+        "C:/editor.exe/",
+        "C:/Tools /editor.exe",
+        "C:/Tools/editor.exe:stream.exe",
+        "C:/Tools/*.exe",
+        "C:/Tools/editor\x00.exe",
+        r"\\server\editor.exe",
+        r"\\.\C:\Tools\editor.exe",
+        '"C:/Tools/editor.exe"',
+    ),
+)
+def test_rejects_invalid_executable_path(path: str) -> None:
+    """상대 경로, 장치 경로, 실행 파일 이외의 값은 식별자로 쓰지 않는다."""
+    with pytest.raises(ValueError, match=r"\.exe"):
+        normalizeExecutablePath(path)
+
+
+def test_app_display_action_matches_full_path_and_uses_default() -> None:
+    """경로를 확인할 수 없거나 규칙에 없으면 미등록 앱 동작을 적용한다."""
+    settings = replace(
+        CUSTOM_SETTINGS,
+        app_display_rules=((r"C:\Tools\Editor.EXE", "show"), (r"C:\Other\editor.exe", "hide")),
+    )
+    assert appDisplayAction(settings, "c:/tools/./editor.exe") == "show"
+    assert appDisplayAction(settings, r"C:\OTHER\EDITOR.EXE") == "hide"
+    assert appDisplayAction(settings, r"D:\Tools\Editor.EXE") == "hide"
+    assert appDisplayAction(settings, "editor.exe") == "hide"
+    assert appDisplayAction(settings, None) == "hide"
+    assert appDisplayAction(DEFAULT_SETTINGS, None) == "show"
+
+
+def test_load_keeps_valid_app_rules_and_skips_bad_or_duplicate_rules(
+    configPath: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """잘못된 규칙 하나 때문에 정상 규칙이나 이전 설정값을 버리지 않는다."""
+    rules = [
+        ["C:/Tools/Editor.EXE", "show"],
+        [r"c:\tools\other\..\editor.exe", "hide"],
+        [r"c:\tools\missing-action.exe"],
+        [r"c:\tools\bad-action.exe", "invalid"],
+        ["relative.exe", "hide"],
+        None,
+        [r"D:\Tools\Player.EXE", "hide"],
+    ]
+    source = json.dumps(CUSTOM_CONFIG | {"app_display_rules": rules})
+    configPath.write_text(source, encoding="utf-8")
+
+    assert loadSettings(configPath) == CUSTOM_SETTINGS
+    _assertSettingsWarning(caplog, str(configPath), "app_display_rules", "2번째", "같은 실행 파일")
+    _assertSettingsWarning(caplog, str(configPath), "app_display_rules", "6번째")
+    assert configPath.read_text(encoding="utf-8") == source
+
+
 @pytest.mark.parametrize("intervalMinutes", (15, 30, 60))
 def test_validate_accepts_supported_intervals(intervalMinutes: int) -> None:
     """허용되는 세 표시 간격으로 만든 설정을 검사할 수 있다."""
@@ -193,6 +292,52 @@ def test_validate_reports_invalid_field(fieldName: str, invalidValue: object) ->
         validateSettings(settings)
 
 
+@pytest.mark.parametrize(
+    "rules",
+    (
+        [(r"c:\tools\editor.exe", "hide")],
+        ([r"c:\tools\editor.exe", "hide"],),
+        ((r"c:\tools\editor.exe",),),
+        ((42, "hide"),),
+        (("editor.exe", "hide"),),
+        ((r"c:\tools\editor.exe", True),),
+        ((r"c:\tools\editor.exe", "SHOW"),),
+    ),
+)
+def test_validate_rejects_invalid_app_rules(rules: object) -> None:
+    """설정 객체에 잘못된 경로나 동작, 바꿀 수 있는 규칙을 받지 않는다."""
+    settings = replace(CUSTOM_SETTINGS, app_display_rules=rules)
+    with pytest.raises(ValueError, match="app_display_rules"):
+        validateSettings(settings)
+
+
+def test_save_rejects_duplicate_normalized_app_paths(configPath: Path) -> None:
+    """같은 실행 파일과 충돌하는 규칙을 저장하지 않고 원본을 유지한다."""
+    configPath.write_bytes(ORIGINAL_CONFIG)
+    settings = replace(
+        CUSTOM_SETTINGS,
+        app_display_rules=(("C:/Tools/Editor.EXE", "show"), (r"c:\tools\.\editor.exe", "hide")),
+    )
+
+    with pytest.raises(ValueError, match="app_display_rules"):
+        saveSettings(settings, configPath)
+    assert configPath.read_bytes() == ORIGINAL_CONFIG
+    assert list(configPath.parent.iterdir()) == [configPath]
+
+
+def test_save_keeps_rule_edits_and_default_action_after_reload(configPath: Path) -> None:
+    """규칙의 추가·변경·삭제와 미등록 앱 설정을 다시 열어도 유지한다."""
+    newRules = (("C:/Tools/Editor.EXE", "show"), (r"D:\Tools\Player.EXE", "hide"))
+    saveSettings(replace(CUSTOM_SETTINGS, app_display_rules=newRules), configPath)
+    loaded = loadSettings(configPath)
+    assert loaded == CUSTOM_SETTINGS
+
+    editor, _player = loaded.app_display_rules
+    edited = replace(loaded, unlisted_app_action="show", app_display_rules=((editor[0], "hide"),))
+    saveSettings(edited, configPath)
+    assert loadSettings(configPath) == edited
+
+
 def test_save_creates_directory_and_round_trips(configPath: Path) -> None:
     """새 디렉터리에 올바른 자료형과 UTF-8 들여쓰기로 저장하고 다시 읽는다."""
     nestedPath = configPath.parent / "nested" / "data" / configPath.name
@@ -200,8 +345,8 @@ def test_save_creates_directory_and_round_trips(configPath: Path) -> None:
 
     savedText = nestedPath.read_bytes().decode("utf-8")
     values = json.loads(savedText)
-    assert values == asdict(CUSTOM_SETTINGS)
-    for key, expectedValue in asdict(CUSTOM_SETTINGS).items():
+    assert values == CUSTOM_CONFIG
+    for key, expectedValue in CUSTOM_CONFIG.items():
         assert type(values[key]) is type(expectedValue)
         assert f'\n    "{key}": ' in savedText
     assert "한글" in savedText
@@ -286,7 +431,7 @@ def test_save_replace_failure_preserves_config_and_cleans_temp(
         """같은 디렉터리의 임시 JSON을 확인한 뒤 교체 실패를 재현한다."""
         assert targetPath == configPath
         assert tempPath != configPath and tempPath.parent == configPath.parent
-        assert json.loads(tempPath.read_text(encoding="utf-8")) == asdict(CUSTOM_SETTINGS)
+        assert json.loads(tempPath.read_text(encoding="utf-8")) == CUSTOM_CONFIG
         raise PermissionError("설정 교체 실패")
 
     with monkeypatch.context() as scopedPatch:
