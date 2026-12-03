@@ -1,6 +1,7 @@
 """데스크톱 테스트에서 Qt 앱과 메인 창을 준비한다."""
 
 from collections.abc import Callable, Iterator
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QEvent, QPointF, Qt
@@ -9,6 +10,7 @@ from PySide6.QtWidgets import QApplication
 
 from desktop.main_window import MainWindow
 from desktop.overlay_window import OverlayWindow
+from shared.mock import MOCK_DIR
 
 
 @pytest.fixture(scope="session")
@@ -27,6 +29,12 @@ def mainWindow(qtApp: QApplication) -> Iterator[MainWindow]:
     window = MainWindow()
     yield window
     window.close()
+
+
+@pytest.fixture(scope="session")
+def overlayImagePath() -> Path:
+    """실제 이미지가 표시되는 동작을 검증할 때 쓸 목업 PNG 경로."""
+    return MOCK_DIR / "frames" / "06a87cd6e52b2d42" / "frame_00.png"
 
 
 @pytest.fixture

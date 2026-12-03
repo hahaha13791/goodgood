@@ -13,7 +13,16 @@ from unittest.mock import Mock
 from weakref import ReferenceType, ref
 
 import pytest
-from PySide6.QtCore import QByteArray, QCoreApplication, QEvent, QObject, QPoint, Qt, QTimer
+from PySide6.QtCore import (
+    QByteArray,
+    QCoreApplication,
+    QEvent,
+    QObject,
+    QPoint,
+    Qt,
+    QTimer,
+    QVariantAnimation,
+)
 from PySide6.QtGui import QAction, QImage
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
@@ -92,6 +101,7 @@ def runDesktop(
     appFactory = Mock(return_value=qtApp)
     monkeypatch.setattr(desktop_main, "QApplication", appFactory)
     monkeypatch.setattr(desktop_main, "loadSettings", lambda: loadSettings(configPath))
+    monkeypatch.setattr(desktop_main.NewsScheduler, "start", lambda _scheduler: None)
 
     def run(flow: DesktopFlow, errorCode: int) -> None:
         """앱 시작, 시나리오와 종료를 실행하고 남은 Qt 리소스를 확인한다."""
@@ -415,6 +425,53 @@ def test_desktop_pauses_updates_and_keeps_overlay_controls_available(
     runDesktop(flow, 0)
 
 
+def test_empty_overlay_stays_hidden_on_startup_and_after_news_expires(
+    runDesktop: Callable[[DesktopFlow, int], None], overlayImagePath: Path
+) -> None:
+    """기사 전후의 빈 오버레이는 단축키와 열린 트레이 메뉴에서도 표시되지 않는다."""
+    article = desktop_main._loadMockArticle(overlayImagePath.parent.name)
+
+    def flow(desktop: RunningDesktop) -> Iterator[None]:
+        window = desktop.window
+        overlay = window.overlayWindow
+        show = desktop.action("오버레이 표시")
+        hide = desktop.action("오버레이 숨기기")
+        assert overlay.isHidden() and not show.isEnabled() and not hide.isEnabled()
+        assert window.canRequestNews()
+        desktop.pressHotkey()
+        assert overlay.isHidden()
+        window.setFullscreen(True)
+        window.showInitialOverlay()
+        assert not window.canHideOverlay()
+        window.setFullscreen(False)
+        yield
+
+        ended = QSignalSpy(window.newsDisplayEnded)
+        visibility = QSignalSpy(overlay.visibilityChanged)
+        assert window.showNewsArticle(overlayImagePath.parent, article)
+        assert overlay.isVisible() and hide.isEnabled()
+        desktop.menu.popup(QPoint(10, 10))
+        assert desktop.menu.isVisible()
+        timeline = window.findChild(QVariantAnimation)
+        assert timeline is not None
+        timeline.setCurrentTime(timeline.duration())
+
+        assert ended.count() == 1 and ended.at(0) == [article, True]
+        assert overlay.isHidden() and not window.canShowOverlay()
+        assert desktop.menu.isVisible() and not show.isEnabled() and not hide.isEnabled()
+        show.trigger()
+        desktop.pressHotkey()
+        assert visibility.count() == 2
+        assert overlay.isHidden()
+
+        assert window.updateNewsImage(overlayImagePath) and show.isEnabled()
+        desktop.menu.hide()
+        show.trigger()
+        assert overlay.isVisible()
+
+    runDesktop(flow, 0)
+
+
 @pytest.mark.parametrize(
     "errorCode", (pytest.param(1409, id="collision"), pytest.param(5, id="registration-failure"))
 )
@@ -422,6 +479,7 @@ def test_desktop_keeps_tray_controls_and_cleans_up_after_hotkey_registration_fai
     runDesktop: Callable[[DesktopFlow, int], None],
     errorCode: int,
     caplog: pytest.LogCaptureFixture,
+    overlayImagePath: Path,
 ) -> None:
     """시작 중 단축키 등록이 실패해도 트레이로 제어하고 종료할 수 있다."""
 
@@ -433,6 +491,7 @@ def test_desktop_keeps_tray_controls_and_cleans_up_after_hotkey_registration_fai
         assert window.isHidden() and desktop.icon.isVisible()
         desktop.action("메인 창 열기").trigger()
         assert window.isVisible()
+        assert window.updateNewsImage(overlayImagePath)
         desktop.action("오버레이 표시").trigger()
         assert window.overlayWindow.isVisible()
         desktop.action("뉴스 표시 일시정지").trigger()
@@ -498,13 +557,14 @@ def test_fullscreen_hides_and_restores_existing_overlay(
     "hideReason", ("before-entry", "tray-during-fullscreen", "hotkey-during-fullscreen")
 )
 def test_fullscreen_exit_respects_overlay_intent(
-    runDesktop: Callable[[DesktopFlow, int], None], hideReason: str
+    runDesktop: Callable[[DesktopFlow, int], None], hideReason: str, overlayImagePath: Path
 ) -> None:
     """직접 숨긴 오버레이는 전체화면이 끝나도 숨겨 둔다."""
 
     def flow(desktop: RunningDesktop) -> Iterator[None]:
         window = desktop.window
         overlay = window.overlayWindow
+        assert window.updateNewsImage(overlayImagePath)
         desktop.action("오버레이 표시").trigger()
         assert overlay.isVisible()
         if hideReason == "before-entry":
@@ -572,11 +632,12 @@ def test_fullscreen_exit_restores_the_existing_image_while_news_is_paused(
 
 
 def test_quit_while_fullscreen_cleans_up_the_hidden_overlay(
-    runDesktop: Callable[[DesktopFlow, int], None],
+    runDesktop: Callable[[DesktopFlow, int], None], overlayImagePath: Path
 ) -> None:
     """자동으로 숨긴 상태에서도 앱을 종료할 수 있고 타이머와 창이 정리된다."""
 
     def flow(desktop: RunningDesktop) -> Iterator[None]:
+        assert desktop.window.updateNewsImage(overlayImagePath)
         desktop.action("오버레이 표시").trigger()
         assert desktop.window.overlayWindow.isVisible()
         desktop.setFullscreen(True)
