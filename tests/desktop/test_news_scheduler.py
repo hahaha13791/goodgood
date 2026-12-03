@@ -232,6 +232,30 @@ def test_disabling_display_invalidates_inflight_frames(
     run.showArticle()
 
 
+@pytest.mark.parametrize("isPreparing", (False, True), ids=("news", "frames"))
+def test_stop_cancels_pending_work_and_ignores_late_results(
+    runningSchedule: RunningSchedule, isPreparing: bool
+) -> None:
+    """종료 도중 기사나 프레임 응답을 받아도 표시와 조회를 재개하지 않는다."""
+    run = runningSchedule
+    if isPreparing:
+        run.news.finish(run.article)
+    assert run.news.isPending is not isPreparing
+    assert run.frames.isPending is isPreparing
+
+    run.schedule.stop()
+    run.news.completed.emit(run.article)
+    run.frames.completed.emit(run.directory)
+    run.schedule._timer.timeout.emit()
+
+    assert not run.news.isPending and not run.frames.isPending
+    assert run.news.requests == 1
+    assert run.frames.requests == ([run.article.frames_url] if isPreparing else [])
+    assert not run.schedule._timer.isActive()
+    assert run.window.overlayWindow.isHidden() and run.window.newsCard.isHidden()
+    assert not run.events.events
+
+
 def test_fullscreen_restores_current_article_without_starting_another_request(
     runningSchedule: RunningSchedule,
 ) -> None:

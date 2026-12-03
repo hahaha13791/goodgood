@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import logging
 import sys
 from pathlib import Path
 
@@ -32,6 +33,7 @@ def main() -> int:
     demo.add_argument("--frames-dir", type=Path, help="실행 시 표시할 로컬 PNG 프레임 폴더")
     demo.add_argument("--mock-article", help="프레임과 뉴스 카드를 시연할 목업 기사 ID")
     args, qtArgs = parser.parse_known_args()
+    logging.basicConfig(format="%(asctime)s %(levelname)s [%(name)s] %(message)s")
     article = None
     framesDir = args.frames_dir
     if args.mock_article is not None:

@@ -1,6 +1,7 @@
 """호버에 따른 이동과 표시 시간의 변화 및 기존 숨김 동작을 검증한다."""
 
 import json
+import logging
 from collections.abc import Callable
 from pathlib import Path
 from shutil import copytree
@@ -98,8 +99,9 @@ def test_open_button_uses_current_article_and_reports_failure(
     animatedNews: MainWindow,
     monkeypatch: pytest.MonkeyPatch,
     hoverOverlay: Callable[[OverlayWindow], None],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """호버 카드 버튼만 원문을 열고 실패한 경우 카드에 안내한다."""
+    """원문 열기에 실패하면 카드에 안내하고 기사 ID를 기록한다."""
     openedUrls: list[str] = []
 
     def openArticle(url: str) -> bool:
@@ -113,11 +115,16 @@ def test_open_button_uses_current_article_and_reports_failure(
     errorLabel = card.findChild(QLabel)
     assert card.isVisible() and button is not None and errorLabel is not None
     assert errorLabel.isHidden() and not openedUrls
-    button.click()
-    assert errorLabel.isVisible()
-    button.click()
-    assert errorLabel.isHidden()
+    with caplog.at_level(logging.WARNING, logger=main_window.__name__):
+        button.click()
+        assert errorLabel.isVisible()
+        button.click()
+        assert errorLabel.isHidden()
     assert openedUrls == ["https://example.com/news/1000"] * 2
+    (warning,) = (record for record in caplog.records if record.name == main_window.__name__)
+    article = animatedNews._article
+    assert article is not None and article.id in warning.getMessage()
+    assert article.url not in warning.getMessage()
 
 
 def test_downloaded_frames_and_card_switch_as_one_article(
