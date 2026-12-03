@@ -199,12 +199,19 @@ def test_mock_http_feed_displays_matching_article_and_continues_after_events(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     hoverOverlay: Callable[[OverlayWindow], None],
+    caplog: pytest.LogCaptureFixture,
     eventStatus: int,
 ) -> None:
     """프레임 다운로드와 캐시, 최초 기사 이벤트 및 다음 기사 표시를 잇는다."""
     article = mock_server.nextItems[0]
     following = article.model_copy(
-        update={"id": "aaaaaaaaaaaaaaaa", "title": "같은 그림의 다음 뉴스"}
+        update={
+            "id": "aaaaaaaaaaaaaaaa",
+            "title": "같은 그림의 다음 뉴스",
+            "source": None,
+            "published_at": None,
+            "summary": "",
+        }
     )
     monkeypatch.setattr(mock_server, "itemCycle", cycle((article, following)))
     openedUrls: list[str] = []
@@ -241,11 +248,16 @@ def test_mock_http_feed_displays_matching_article_and_continues_after_events(
         scheduler._timer.timeout.emit()
         waitFor(window.overlayWindow.isVisible)
         openCard(window, following, hoverOverlay)
+        text = window.newsCard.findChild(QTextBrowser)
+        assert text is not None and text.toPlainText() == following.title
         endExposure(window)
         waitFor(lambda: bool(eventResponses(server, "shown", following.id)))
         assert [record.status for record in eventResponses(server, "shown", following.id)] == [
             eventStatus
         ]
+        if eventStatus == 500:
+            waitFor(lambda: "뉴스 shown 이벤트를 보내지 못했습니다" in caplog.text)
+            assert "뉴스 opened 이벤트를 보내지 못했습니다" in caplog.text
         assert frameResponses(server) == frames
         waitFor(scheduler._timer.isActive)
 
@@ -255,11 +267,28 @@ def test_mock_http_feed_displays_matching_article_and_continues_after_events(
         assert frameResponses(server) == frames
 
 
-@pytest.mark.parametrize("fault", ("empty", "slow", "offline", "bad_json", "missing_frame"))
+@pytest.mark.parametrize(
+    ("fault", "expectedWarning"),
+    (
+        ("empty", None),
+        ("slow", "ApiError.TIMEOUT"),
+        ("offline", "다음 기사 조회에 실패했습니다"),
+        ("server_error", "statusCode=503"),
+        ("bad_json", "ApiError.INVALID_RESPONSE"),
+        ("next_title_missing", "ApiError.INVALID_RESPONSE"),
+        ("missing_frame", "statusCode=404"),
+        ("corrupt_frame", "FrameError.INVALID_FRAME"),
+    ),
+)
 def test_mock_http_feed_retries_after_a_fault_with_gui_responsive(
-    qtApp: QApplication, mockScenario: MockScenario, tmp_path: Path, fault: str
+    qtApp: QApplication,
+    mockScenario: MockScenario,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    fault: str,
+    expectedWarning: str | None,
 ) -> None:
-    """빈 응답·지연·연결 실패·잘못된 JSON·불완전한 프레임에서 다음 조회로 복구한다."""
+    """빈 응답과 장애를 구분하고 입력 오류를 기록한 뒤 정상 조회로 돌아간다."""
     mockScenario.mode = fault
     timeoutMs = 1000 if fault == "slow" else 3000
     with (
@@ -278,6 +307,15 @@ def test_mock_http_feed_retries_after_a_fault_with_gui_responsive(
         assert not window.newsCard.isVisible()
         assert not any(record.event is not None for record in server.records)
         assert not list((tmp_path / "frames").rglob("frame_*.png"))
+        warnings = [
+            record.getMessage()
+            for record in caplog.records
+            if record.name == "desktop.feed.scheduler"
+        ]
+        if expectedWarning is None:
+            assert not warnings
+        else:
+            assert any(expectedWarning in message for message in warnings)
         if fault == "empty":
             assert any(record.path == "/next" and record.status == 204 for record in server.records)
         if fault == "missing_frame":
@@ -289,6 +327,36 @@ def test_mock_http_feed_retries_after_a_fault_with_gui_responsive(
         scheduler._timer.timeout.emit()
         waitFor(window.overlayWindow.isVisible)
         assert len(list((tmp_path / "frames").rglob("frame_*.png"))) == FRAME_COUNT
+
+
+def test_local_cache_access_error_is_logged_and_feed_recovers(
+    qtApp: QApplication,
+    mockScenario: MockScenario,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """캐시 경로 검사 중 권한 오류가 나도 표시 흐름을 다음 조회에서 복구한다."""
+    cacheDir = tmp_path / "frames"
+    isSymlink = Path.is_symlink
+
+    def checkSymlink(path: Path) -> bool:
+        if path.parent == cacheDir:
+            raise PermissionError("캐시 경로 접근 실패")
+        return isSymlink(path)
+
+    with serve(mock_server.app) as server, runFeed(server.url, tmp_path) as (window, scheduler):
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "is_symlink", checkSymlink)
+            scheduler.start()
+            waitFor(scheduler._timer.isActive)
+
+        assert window.overlayWindow.isHidden() and not frameResponses(server)
+        assert "캐시 경로 접근 실패" in caplog.text
+        assert "FrameError.CACHE" in caplog.text
+        scheduler._timer.timeout.emit()
+        waitFor(window.overlayWindow.isVisible)
+        assert len(frameResponses(server)) == FRAME_COUNT
 
 
 def seedReadyArticle(dbPath: Path, article: NextItem) -> None:

@@ -1,5 +1,6 @@
 """서버 프레임을 완전한 세트 단위로 내려받고 로컬에서 재사용한다."""
 
+import logging
 from dataclasses import dataclass
 from enum import Enum, auto
 from hashlib import sha256
@@ -19,6 +20,7 @@ FRAME_TIMEOUT_MS = 3000
 _MAX_FRAME_BYTES = 2 * 1024 * 1024
 _FRAME_PREFIX = "/frames/"
 _FRAME_NAMES = tuple(f"frame_{index:02d}.png" for index in range(FRAME_COUNT))
+_LOGGER = logging.getLogger(__name__)
 
 
 class FrameError(Enum):
@@ -96,17 +98,17 @@ class FrameCache(QObject):
         identity.setQuery(None)
         identity.setUserInfo(None)
         target = self._cacheDir / sha256(bytes(identity.toEncoded())).hexdigest()
-        if _hasValidFrames(target):
-            self.completed.emit(target)
-            return
-
         try:
+            if _hasValidFrames(target):
+                self.completed.emit(target)
+                return
             self._cacheDir.mkdir(parents=True, exist_ok=True)
             staging = TemporaryDirectory(
                 dir=self._cacheDir, prefix=".frames-", ignore_cleanup_errors=True
             )
-        except OSError:
-            self.completed.emit(FrameFailure(FrameError.CACHE))
+        except OSError as error:
+            _LOGGER.warning("프레임 캐시를 준비하지 못했습니다. %s", error)
+            self._fail(FrameError.CACHE)
             return
         self._download = _Download(folder, target, staging)
         self._requestFrame()
@@ -119,7 +121,10 @@ class FrameCache(QObject):
         if reply is not None:
             reply.abort()
         if pending is not None:
-            pending.staging.cleanup()
+            try:
+                pending.staging.cleanup()
+            except OSError as error:
+                _LOGGER.warning("임시 프레임을 정리하지 못했습니다. %s", error)
 
     def _requestFrame(self) -> None:
         pending = self._download
@@ -173,7 +178,8 @@ class FrameCache(QObject):
         stagingDir = Path(pending.staging.name)
         try:
             (stagingDir / _FRAME_NAMES[pending.index]).write_bytes(data)
-        except OSError:
+        except OSError as error:
+            _LOGGER.warning("임시 프레임을 저장하지 못했습니다. %s", error)
             self._fail(FrameError.CACHE)
             return
         pending.index += 1
@@ -183,24 +189,26 @@ class FrameCache(QObject):
             self._publishFrames(stagingDir, pending.target)
 
     def _publishFrames(self, stagingDir: Path, target: Path) -> None:
-        if not _hasValidFrames(stagingDir):
-            self._fail(FrameError.INVALID_FRAME)
-            return
-        lock = QLockFile(str(target.with_suffix(".lock")))
-        if lock.tryLock(0):
-            try:
-                if not _hasValidFrames(target):
-                    if target.is_symlink() or target.is_file():
-                        target.unlink()
-                    elif target.is_dir():
-                        rmtree(target)
-                    stagingDir.rename(target)
-            except OSError:
+        try:
+            if not _hasValidFrames(stagingDir):
+                self._fail(FrameError.INVALID_FRAME)
+                return
+            lock = QLockFile(str(target.with_suffix(".lock")))
+            if lock.tryLock(0):
+                try:
+                    if not _hasValidFrames(target):
+                        if target.is_symlink() or target.is_file():
+                            target.unlink()
+                        elif target.is_dir():
+                            rmtree(target)
+                        stagingDir.rename(target)
+                finally:
+                    lock.unlock()
+            elif not _hasValidFrames(target):
                 self._fail(FrameError.CACHE)
                 return
-            finally:
-                lock.unlock()
-        elif not _hasValidFrames(target):
+        except OSError as error:
+            _LOGGER.warning("프레임 캐시를 저장하지 못했습니다. %s", error)
             self._fail(FrameError.CACHE)
             return
         self.cancel()
@@ -212,7 +220,7 @@ def _hasValidFrames(directory: Path) -> bool:
         return False
     try:
         loadFrames(directory)
-    except (OSError, ValueError):
+    except (FileNotFoundError, NotADirectoryError, ValueError):
         return False
     return True
 
