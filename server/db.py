@@ -96,10 +96,24 @@ def connect(dbPath: Path = DB_PATH) -> sqlite3.Connection:
 
 
 def initDb(connection: sqlite3.Connection) -> None:
-    """표를 만든다. 이미 있으면 그대로 둔다. DB 버전이 코드보다 새로우면 멈춘다."""
-    version = connection.execute("PRAGMA user_version").fetchone()[0]
+    """표를 만든다. 이미 있으면 그대로 둔다. DB 버전이 코드와 다르면 고치지 않고 멈춘다."""
+    # 주의: 두 값을 한 문장으로 읽는다. 따로 읽으면 그 사이 다른 연결이 표를 만들었을 때 옛 DB로 잘못 본다.
+    version, hasArticles = connection.execute(
+        "SELECT user_version, EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'articles')"
+        " FROM pragma_user_version"
+    ).fetchone()
     if version > SCHEMA_VERSION:
         raise RuntimeError(f"DB 버전 {version}이 코드 버전 {SCHEMA_VERSION}보다 새로움")
+    # 버전 0은 새 파일의 기본값이라 표가 있을 때만 옛 DB로 본다.
+    if version < SCHEMA_VERSION and (version > 0 or hasArticles):
+        # CREATE TABLE IF NOT EXISTS는 있는 표에 칸을 더하지 않아서, 버전만 올리면 나중에 SQL이 깨진다.
+        dbPath = connection.execute("PRAGMA database_list").fetchone()["file"]
+        raise RuntimeError(
+            f"DB 버전 {version}이 코드 버전 {SCHEMA_VERSION}보다 낮음: {dbPath}"
+            " (서버를 끄고 이 파일을 다른 곳으로 옮기거나 지운 뒤 다시 켜면 새로 수집함)"
+        )
     with connection:
-        connection.executescript(SCHEMA_SQL)
-        connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        # 중간에 끊겨 표만 있고 버전이 0인 DB가 남지 않게 표와 버전을 한 트랜잭션으로 만든다.
+        connection.executescript(
+            f"BEGIN IMMEDIATE; {SCHEMA_SQL} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+        )

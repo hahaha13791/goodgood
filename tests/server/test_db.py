@@ -52,6 +52,36 @@ def test_newer_db_version_stops(tmp_path):
         db.connect(path)
 
 
+@pytest.mark.parametrize("version", [0, SCHEMA_VERSION])
+def test_older_db_stops_without_change(tmp_path, monkeypatch, version):
+    """버전 0인데 표가 있는 DB와, 코드 버전이 올라간 뒤의 지금 DB."""
+    path = tmp_path / "news.db"
+    raw = sqlite3.connect(path)
+    raw.execute("CREATE TABLE articles (id TEXT PRIMARY KEY)")
+    raw.execute("INSERT INTO articles VALUES ('old')")
+    raw.execute(f"PRAGMA user_version = {version}")
+    raw.commit()
+    monkeypatch.setattr(db, "SCHEMA_VERSION", SCHEMA_VERSION + 1)
+    with pytest.raises(RuntimeError) as errorInfo:
+        db.connect(path)
+    assert "news.db" in str(errorInfo.value)
+    assert "옮기거나 지운" in str(errorInfo.value)
+    assert raw.execute("PRAGMA user_version").fetchone()[0] == version
+    assert raw.execute("SELECT * FROM articles").fetchall() == [("old",)]
+    assert raw.execute("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'").fetchone()[0] == 1
+    raw.close()
+
+
+def test_failed_creation_leaves_no_tables(tmp_path, monkeypatch):
+    """표를 만들다 실패하면 아무 표도 남지 않아 다음에 다시 만들 수 있다."""
+    path = tmp_path / "news.db"
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "SCHEMA_SQL", db.SCHEMA_SQL + "CREATE TABLE 잘못된 문장;")
+        with pytest.raises(sqlite3.OperationalError):
+            db.connect(path)
+    assert "articles" in tableNames(db.connect(path))
+
+
 def test_to_db_time_converts_to_kst():
     utc = datetime(2026, 12, 1, 0, 0, 30, 999, tzinfo=UTC)
     assert db.toDbTime(utc) == "2026-12-01T09:00:30+09:00"
