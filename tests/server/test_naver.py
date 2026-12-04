@@ -112,7 +112,7 @@ def test_enough_articles_skips_search(monkeypatch):
     assert requests == []
 
 
-def test_default_config_does_not_repeat_keyword(monkeypatch):
+def test_default_config_fills_shortage(monkeypatch):
     requests = useNaver(monkeypatch, lambda request: httpx.Response(200, json=NAVER_JSON))
     for name in ("ARTICLES_PER_KEYWORD", "COLLECT_TARGET", "NAVER_FILL_PER_KEYWORD"):
         monkeypatch.setattr(naver, name, getattr(config, name))
@@ -121,8 +121,11 @@ def test_default_config_does_not_repeat_keyword(monkeypatch):
         {**TREND[0], "keyword": f"키워드{n}", "trend_rank": n, "url": f"https://example.com/{n}"}
         for n in range(1, 10)
     ]
-    assert naver.fillArticles(articles) == articles
-    assert requests == []
+    filled = naver.fillArticles(articles)
+    # 모자란 1건을 1위 키워드의 네이버 기사로 채우고, 더 검색하지 않는다
+    assert filled[:9] == articles and len(filled) == 10
+    assert filled[9]["keyword"] == "키워드1"
+    assert [request.url.params["query"] for request in requests] == ["키워드1"]
 
 
 def test_fill_stops_at_target(monkeypatch):
