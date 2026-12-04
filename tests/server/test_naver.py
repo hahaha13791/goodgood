@@ -6,6 +6,7 @@
 import httpx
 import pytest
 
+from server import config
 from server.collect import naver
 
 TREND = [
@@ -58,6 +59,8 @@ def useNaver(monkeypatch, handler) -> list:
     client = httpx.Client(transport=httpx.MockTransport(record))
     monkeypatch.setattr(naver.httpx, "get", lambda url, **kwargs: client.get(url, **kwargs))
     monkeypatch.setattr(naver.time, "sleep", lambda seconds: None)
+    # config 값을 조정해도 깨지지 않게 테스트가 가정하는 값으로 고정한다
+    monkeypatch.setattr(naver, "ARTICLES_PER_KEYWORD", 2)
     return requests
 
 
@@ -108,21 +111,58 @@ def test_enough_articles_skips_search(monkeypatch):
     assert requests == []
 
 
+def test_default_config_fills_shortage(monkeypatch):
+    requests = useNaver(monkeypatch, lambda request: httpx.Response(200, json=NAVER_JSON))
+    for name in ("ARTICLES_PER_KEYWORD", "COLLECT_TARGET"):
+        monkeypatch.setattr(naver, name, getattr(config, name))
+    # 외국어 키워드 하나가 빠져 9건만 남은 수집
+    articles = [
+        {**TREND[0], "keyword": f"키워드{n}", "trend_rank": n, "url": f"https://example.com/{n}"}
+        for n in range(1, 10)
+    ]
+    filled = naver.fillArticles(articles)
+    # 모자란 1건을 1위 키워드의 네이버 기사로 채우고, 더 검색하지 않는다
+    assert filled[:9] == articles and len(filled) == 10
+    assert filled[9]["keyword"] == "키워드1"
+    assert [request.url.params["query"] for request in requests] == ["키워드1"]
+
+
 def test_fill_stops_at_target(monkeypatch):
     useNaver(monkeypatch, lambda request: httpx.Response(200, json=NAVER_JSON))
     monkeypatch.setattr(naver, "COLLECT_TARGET", 2)
     assert len(naver.fillArticles(TREND)) == 2
 
 
-def test_fill_starts_from_top_rank_and_searches_only_needed(monkeypatch):
+def test_fill_takes_turns_until_target(monkeypatch):
+    def byQuery(request):
+        query = request.url.params["query"]
+        items = [
+            {"title": f"{query} 기사 {n}", "originallink": f"https://n.example.com/{query}/{n}"}
+            for n in range(10)
+        ]
+        return httpx.Response(200, json={"items": items})
+
+    requests = useNaver(monkeypatch, byQuery)
+    monkeypatch.setattr(naver, "ARTICLES_PER_KEYWORD", 1)
+    monkeypatch.setattr(naver, "COLLECT_TARGET", 10)
+    second = {**SECOND, "trend_rank": 2}
+    third = {**SECOND, "keyword": "환율", "trend_rank": 3, "url": "https://news.example.com/won/1"}
+    articles = naver.fillArticles([TREND[0], second, third])
+    # 키워드가 3개뿐이어도 순위 순으로 한 건씩 돌아가며 10건을 채우고, 검색은 키워드마다 한 번이다
+    assert len(articles) == 10
+    assert [a["keyword"] for a in articles[3:]] == ["첫눈", "반도체", "환율"] * 2 + ["첫눈"]
+    assert [request.url.params["query"] for request in requests] == ["첫눈", "반도체", "환율"]
+
+
+def test_fill_searches_only_needed(monkeypatch):
     requests = useNaver(monkeypatch, lambda request: httpx.Response(200, json=NAVER_JSON))
     full = [TREND[0], {**TREND[0], "url": "https://news.example.com/snow/9"}]
     second = [SECOND, {**SECOND, "url": "https://news.example.com/chip/9"}]
-    monkeypatch.setattr(naver, "COLLECT_TARGET", 6)
+    monkeypatch.setattr(naver, "COLLECT_TARGET", 5)
     articles = naver.fillArticles(second + full)
-    # 두 키워드 다 2건이라 순위 1위(첫눈)부터 얹고, 다 찼으니 반도체는 검색하지 않는다
+    # 1건만 모자라면 순위 1위(첫눈)에 얹고, 반도체는 검색하지 않는다
     assert [request.url.params["query"] for request in requests] == ["첫눈"]
-    assert [a["keyword"] for a in articles[4:]] == ["첫눈", "첫눈"]
+    assert [a["keyword"] for a in articles[4:]] == ["첫눈"]
 
 
 def test_short_keyword_is_filled_first(monkeypatch):

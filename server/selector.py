@@ -21,6 +21,8 @@ logger = logging.getLogger(__name__)
 # 카테고리 다양성: 안 보여줌 여부·중요도가 같은 묶음 안에서만 직전 카테고리를 뒤로 미룬다.
 # 직전 = /next가 낸 것이 아니라 앱이 실제로 띄운(shown) 것. /next는 띄우기 전에 다시 불릴 수 있어서다.
 # opened만 있는 기록은 띄운 게 아니라 뺀다. 보여준 기록이 없으면 IS (NULL)이라 모든 행이 같은 값이 되어 순서에 영향이 없다.
+# 모은 시각보다 늦은 발행 시각은 잘못 읽은 값이라 모르는 것으로 본다(toNextItem도 같다).
+# 정렬에도 그 값을 쓰지 않는다. 잘못된 값끼리 비교하면 응답은 둘 다 null인데 순서가 바뀐다.
 # 시각은 문자열로 비교한다. DB가 시각 모양을 하나로 강제하므로(db.TIME_GLOB) 순서가 맞다.
 NEXT_SQL = """
 SELECT a.*
@@ -38,7 +40,7 @@ ORDER BY COALESCE(v.shown_count, 0) > 0,
              ORDER BY pv.last_shown_at DESC LIMIT 1
          ),
          a.trend_rank IS NULL, a.trend_rank,
-         a.published_at IS NULL, a.published_at DESC
+         CASE WHEN a.published_at <= a.collected_at THEN a.published_at END DESC NULLS LAST
 """
 
 
@@ -76,6 +78,10 @@ def toFrameMeta(row: sqlite3.Row) -> FrameMeta:
 
 def toNextItem(row: sqlite3.Row) -> NextItem:
     """articles 행 하나를 앱에 내보낼 NextItem으로 바꾼다."""
+    publishedAt = row["published_at"]
+    # parseTime이 미래 시각을 버리기 전에 저장된 행이 남아 있다. 지금 시각과 비교하면 몇 시간 뒤 다시 맞는 값처럼 보인다.
+    if publishedAt is not None and publishedAt > row["collected_at"]:
+        publishedAt = None
     return NextItem(
         id=row["id"],
         category=row["category"],
@@ -84,7 +90,7 @@ def toNextItem(row: sqlite3.Row) -> NextItem:
         object_candidates=json.loads(row["object_candidates"]),
         title=row["title"],
         source=row["source"],
-        published_at=row["published_at"],
+        published_at=publishedAt,
         url=row["url"],
         summary=row["summary"],
         frames_url=toFrameMeta(row).framesUrl(),

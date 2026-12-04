@@ -150,7 +150,9 @@ def generateNext(connection: sqlite3.Connection, now: datetime | None = None) ->
         isReady = False
     if isReady:
         with connection:
-            connection.execute(READY_SQL, (meta.frame_dir, toDbTime(now), articleId))
+            # generate()가 최대 60초 걸려서 now(기사를 고른 시각)가 아니라 끝난 시각을 적는다.
+            generatedAt = toDbTime(datetime.now(KST))
+            connection.execute(READY_SQL, (meta.frame_dir, generatedAt, articleId))
     else:
         logger.warning("%s 프레임을 받지 못함", articleId)
     return articleId

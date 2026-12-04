@@ -29,7 +29,7 @@ def articleId(url: str) -> str:
 
 
 def parseTime(text: object) -> str | None:
-    """RSS·네이버의 RFC 2822 시각을 DB 형식(KST)으로. 못 읽거나 문자열이 아니면 None."""
+    """RSS·네이버의 RFC 2822 시각을 DB 형식(KST)으로. 못 읽거나 문자열이 아니거나 미래면 None."""
     # 외부 응답이라 숫자·목록 같은 값이 올 수도 있다.
     if not isinstance(text, str) or not text:
         return None
@@ -43,4 +43,7 @@ def parseTime(text: object) -> str | None:
     # 시간대가 없는 시각은 한국 기사라 KST로 본다.
     if value.tzinfo is None:
         value = value.replace(tzinfo=KST)
+    # 한국 시각에 Z(UTC)를 붙이는 사이트가 있어(정책브리핑) 9시간 뒤로 읽힌다. 최신 기사로 앞서지 않게 버린다.
+    if value > datetime.now(KST):
+        return None
     return toDbTime(value)

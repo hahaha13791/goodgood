@@ -22,7 +22,6 @@ from server.config import (
     HANGUL_MIN_RATIO,
     HTTP_TIMEOUT_SEC,
     NAVER_DISPLAY,
-    NAVER_FILL_PER_KEYWORD,
     NAVER_MIN_INTERVAL_SEC,
     NAVER_NEWS_URL,
 )
@@ -104,8 +103,8 @@ def fillArticles(articles: list[dict]) -> list[dict]:
     """기사가 COLLECT_TARGET보다 적으면 네이버 기사로 채운다.
 
     먼저 외국어 기사가 빠져 ARTICLES_PER_KEYWORD보다 적어진 키워드를 같은 키워드 기사로 채우고,
-    그래도 모자라면 순위 높은 키워드부터 NAVER_FILL_PER_KEYWORD건씩 더한다.
-    이미 있는 기사(정규화한 주소의 id가 같음)는 더하지 않는다. 필요한 만큼만 검색해서 호출을 아낀다.
+    그래도 모자라면 순위 순으로 키워드마다 한 건씩 돌아가며 목표까지 더한다(#124).
+    중복은 같은 주소만 본다. 이미 있는 기사(정규화한 주소의 id가 같음)는 더하지 않는다. 필요한 만큼만 검색해서 호출을 아낀다.
     """
     shortage = COLLECT_TARGET - len(articles)
     if shortage <= 0:
@@ -117,13 +116,14 @@ def fillArticles(articles: list[dict]) -> list[dict]:
     seen = {articleId(article["url"]) for article in articles}
     counts = Counter(article["keyword"] for article in articles)
     ranks = dict(sorted({(a["trend_rank"], a["keyword"]) for a in articles}))
-    # 1차: 모자란 키워드를 2건까지(대체), 2차: 순위 순으로 더 얹기. 검색 결과는 키워드마다 한 번만 받는다.
+    # 1차: 모자란 키워드를 ARTICLES_PER_KEYWORD건까지(대체), 2차: 한 키워드에 몰리지 않게 순위 순으로 한 건씩 돌아가며 얹기.
+    # 검색 결과는 키워드마다 한 번만 받으므로 키워드 하나에서 얻는 기사는 NAVER_DISPLAY건이 끝이다.
     plans = [
         (r, k, ARTICLES_PER_KEYWORD - counts[k])
         for r, k in ranks.items()
         if counts[k] < ARTICLES_PER_KEYWORD
     ]
-    plans += [(r, k, NAVER_FILL_PER_KEYWORD) for r, k in ranks.items()]
+    plans += [(r, k, 1) for _ in range(NAVER_DISPLAY) for r, k in ranks.items()]
     found: dict[str, list[dict]] = {}
     for rank, keyword, want in plans:
         if shortage <= 0:

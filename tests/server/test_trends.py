@@ -10,7 +10,8 @@ from server.collect import trends
 SAMPLE = (Path(__file__).parent / "data" / "trends_kr.xml").read_bytes()
 
 
-def test_parse_sample():
+def test_parse_sample(monkeypatch):
+    monkeypatch.setattr(trends, "ARTICLES_PER_KEYWORD", 2)
     articles = trends.parseTrends(SAMPLE)
     assert [(a["keyword"], a["trend_rank"], a["url"]) for a in articles] == [
         ("첫눈", 1, "https://news.example.com/snow/1"),
@@ -51,6 +52,7 @@ def test_fetch_failure_is_empty_list(monkeypatch, caplog, handler):
 
 
 def test_fetch_success(monkeypatch):
+    monkeypatch.setattr(trends, "ARTICLES_PER_KEYWORD", 2)
     client = httpx.Client(
         transport=httpx.MockTransport(lambda r: httpx.Response(200, content=SAMPLE))
     )

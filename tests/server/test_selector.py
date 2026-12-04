@@ -62,6 +62,29 @@ def test_returns_next_item(connection):
     assert item.object_candidates == ["road"]
 
 
+def test_published_after_collected_is_unknown(connection):
+    addArticle(connection, "0000000000000001", published_at=ago(hours=-8))
+    addArticle(connection, "0000000000000002", published_at=ago(hours=1))
+    assert pickNext(connection, NOW).id == "0000000000000002"
+    # 저장된 미래 시각이 지난 뒤에도 믿지 않는다
+    assert pickNext(connection, NOW + timedelta(hours=9)).id == "0000000000000002"
+    addView(connection, "0000000000000002", openedAt=ago(hours=0))
+    assert pickNext(connection, NOW).published_at is None
+
+
+def test_wrong_future_times_do_not_change_order(connection):
+    addArticle(connection, "0000000000000001", published_at=ago(hours=-8))
+    addArticle(connection, "0000000000000002", published_at=ago(hours=-10))
+    first = pickNext(connection, NOW).id
+    # 응답에서는 둘 다 null이니, 잘못된 값을 서로 바꿔도 고르는 기사는 같아야 한다
+    with connection:
+        connection.execute(
+            "UPDATE articles SET published_at = CASE id WHEN '0000000000000001' THEN ? ELSE ? END",
+            (ago(hours=-10), ago(hours=-8)),
+        )
+    assert pickNext(connection, NOW).id == first
+
+
 def test_no_candidate_returns_none(connection):
     addArticle(connection, "0000000000000001", status="analyzed")
     addArticle(connection, "0000000000000002", status="hidden")
