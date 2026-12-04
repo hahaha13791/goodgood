@@ -51,9 +51,10 @@ def main() -> int:
     hotkey = HotkeyManager(app, settings.toggle_hotkey, window.toggleOverlay)
     hotkey.register()
     fullscreenMonitor = FullscreenMonitor(app)
-    fullscreenMonitor.fullscreenChanged.connect(window.setFullscreen)
-    window.show()
+    fullscreenMonitor.foregroundChanged.connect(window.setForegroundState)
+    # 메인 창이 포커스를 받기 전에 사용 중인 앱을 한 번 확인한다.
     fullscreenMonitor.start()
+    window.show()
     if framesDir is None:
         scheduler = NewsScheduler(window, args.server_url)
         app.aboutToQuit.connect(scheduler.stop)

@@ -125,6 +125,8 @@ def runDesktop(
         fullscreenActive = Mock(return_value=False)
         windowsApi = Mock()
         windowsApi.getForegroundWindow.return_value = 43
+        windowsApi.getExecutablePath.return_value = None
+        windowsApi.getVisibleAppProcessIds.return_value = set()
         windowsApi.physicalCoordinates.side_effect = nullcontext
         bounds = do_not_disturb._Rect(-1920, 0, 0, 1080)
         workArea = do_not_disturb._Rect(-1920, 0, 0, 1040)

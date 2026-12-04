@@ -6,10 +6,20 @@ from dataclasses import replace
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QSignalSpy, QTest
-from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QDialogButtonBox, QLabel
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QDialogButtonBox,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+)
 
+from desktop.settings import app_rules
 from desktop.settings.settings_dialog import SettingsDialog
-from desktop.settings.settings_store import DEFAULT_SETTINGS, AppSettings
+from desktop.settings.settings_store import DEFAULT_SETTINGS, AppSettings, normalizeExecutablePath
+from desktop.system.do_not_disturb import RunningApp
 
 
 @pytest.fixture
@@ -104,3 +114,115 @@ def test_save_error_is_visible_without_discarding_input(settingsDialog: Settings
     assert settingsDialog.isVisible()
     assert saveError.isVisible()
     assert interval.currentData() == 15
+
+
+def test_refresh_and_edit_running_app_with_keyboard(
+    qtApp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """실행 목록을 새로고침해 앱을 키보드로 선택하고 미등록 동작과 규칙을 저장한다."""
+    runningApps: list[RunningApp] = []
+    monkeypatch.setattr(app_rules, "runningApps", lambda: runningApps)
+    dialog = SettingsDialog(DEFAULT_SETTINGS)
+    try:
+        dialog.show()
+        apps = dialog.findChild(QComboBox, "ruleApps")
+        refresh = dialog.findChild(QPushButton, "refreshRuleApps")
+        status = dialog.findChild(QLabel, "ruleAppsStatus")
+        path = dialog.findChild(QLineEdit, "ruleAppPath")
+        action = dialog.findChild(QComboBox, "selectedAppAction")
+        defaultAction = dialog.findChild(QComboBox, "unlistedAppAction")
+        buttons = dialog.findChild(QDialogButtonBox)
+        assert not apps.isEnabled() and not action.isEnabled()
+        assert status.isVisible() and dialog.findChild(QLabel, "serverStatus").isVisible()
+
+        otherApp = RunningApp(executablePath=r"C:\Apps\Study.exe", name="과제 앱")
+        runningApps.extend(
+            [RunningApp(executablePath=r"C:\Apps\Notes.exe", name="메모 앱"), otherApp]
+        )
+        QTest.keyClick(refresh, Qt.Key.Key_Space)
+        assert not status.isVisible()
+        assert [apps.itemText(index) for index in range(apps.count())] == ["메모 앱", "과제 앱"]
+
+        QTest.keyClick(apps, Qt.Key.Key_Down)
+        selectedPath = normalizeExecutablePath(otherApp.executablePath)
+        assert path.text() == selectedPath
+        QTest.keyClick(action, Qt.Key.Key_End)
+        QTest.keyClick(defaultAction, Qt.Key.Key_Down)
+        requested = QSignalSpy(dialog.settingsRequested)
+        QTest.keyClick(buttons.button(QDialogButtonBox.StandardButton.Save), Qt.Key.Key_Space)
+        assert requested.count() == 1
+        assert requested.at(0)[0] == replace(
+            DEFAULT_SETTINGS,
+            unlisted_app_action="hide",
+            app_display_rules=((selectedPath, "hide"),),
+        )
+    finally:
+        dialog.close()
+
+
+def test_saved_offline_rule_can_be_changed_or_removed(
+    qtApp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """꺼진 앱의 저장 규칙을 편집할 수 있고 기본 동작을 선택하면 해당 규칙을 삭제한다."""
+    monkeypatch.setattr(app_rules, "runningApps", lambda: ())
+    removedPath = normalizeExecutablePath(r"C:\Apps\Archive.exe")
+    updatedPath = normalizeExecutablePath(r"C:\Apps\Editor.exe")
+    appSettings = replace(
+        DEFAULT_SETTINGS,
+        app_display_rules=((removedPath, "hide"), (updatedPath, "hide")),
+    )
+    dialog = SettingsDialog(appSettings)
+    try:
+        dialog.show()
+        apps = dialog.findChild(QComboBox, "ruleApps")
+        action = dialog.findChild(QComboBox, "selectedAppAction")
+        assert apps.count() == 2
+        assert all("실행 안 함" in apps.itemText(index) for index in range(apps.count()))
+
+        apps.setCurrentIndex(apps.findData(updatedPath))
+        assert action.currentData() == "hide"
+        action.setCurrentIndex(action.findData("show"))
+        apps.setCurrentIndex(apps.findData(removedPath))
+        action.setCurrentIndex(0)
+        assert apps.findData(removedPath) == -1
+
+        requested = QSignalSpy(dialog.settingsRequested)
+        buttons = dialog.findChild(QDialogButtonBox)
+        buttons.button(QDialogButtonBox.StandardButton.Save).click()
+        assert requested.at(0)[0] == replace(
+            appSettings, app_display_rules=((updatedPath, "show"),)
+        )
+        assert appSettings.app_display_rules == ((removedPath, "hide"), (updatedPath, "hide"))
+    finally:
+        dialog.close()
+
+
+def test_rule_edits_survive_refresh_and_save_error_but_cancel_discards_them(
+    qtApp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """편집한 앱이 꺼지거나 저장에 실패해도 입력은 남고 취소 시 저장 요청은 없다."""
+    executablePath = r"C:\Apps\Meet.exe"
+    runningApps = [RunningApp(executablePath=executablePath, name="회의 앱")]
+    monkeypatch.setattr(app_rules, "runningApps", lambda: runningApps)
+    dialog = SettingsDialog(DEFAULT_SETTINGS)
+    try:
+        dialog.show()
+        apps = dialog.findChild(QComboBox, "ruleApps")
+        action = dialog.findChild(QComboBox, "selectedAppAction")
+        refresh = dialog.findChild(QPushButton, "refreshRuleApps")
+        action.setCurrentIndex(action.findData("hide"))
+        runningApps.clear()
+        refresh.click()
+        assert apps.currentData() == normalizeExecutablePath(executablePath)
+        assert "실행 안 함" in apps.currentText()
+        dialog.showSaveError()
+        assert dialog.findChild(QLabel, "saveError").isVisible()
+        assert action.currentData() == "hide"
+
+        requested = QSignalSpy(dialog.settingsRequested)
+        buttons = dialog.findChild(QDialogButtonBox)
+        QTest.keyClick(buttons.button(QDialogButtonBox.StandardButton.Cancel), Qt.Key.Key_Space)
+        assert not dialog.isVisible() and requested.count() == 0
+        assert DEFAULT_SETTINGS.app_display_rules == ()
+    finally:
+        dialog.close()

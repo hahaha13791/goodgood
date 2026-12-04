@@ -1,6 +1,7 @@
 """데스크톱 앱의 기본 창."""
 
 import logging
+from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal, Slot
@@ -11,8 +12,14 @@ from desktop.animations.frames import loadFrames
 from desktop.animations.presentation import OverlayPresentation
 from desktop.overlay_window import OverlayWindow
 from desktop.settings.settings_dialog import SettingsDialog
-from desktop.settings.settings_store import CONFIG_PATH, DEFAULT_SETTINGS, AppSettings, saveSettings
-from desktop.system.do_not_disturb import DoNotDisturbState
+from desktop.settings.settings_store import (
+    CONFIG_PATH,
+    DEFAULT_SETTINGS,
+    AppSettings,
+    appDisplayAction,
+    saveSettings,
+)
+from desktop.system.do_not_disturb import DoNotDisturbState, ForegroundState
 from desktop.widgets.news_card import NewsCard, openArticle
 from desktop.widgets.news_hover import NewsHover
 from shared.config import SERVER_URL
@@ -47,6 +54,7 @@ class MainWindow(QMainWindow):
         self._settingsDialog: SettingsDialog | None = None
         self._closeToTray = False
         self._dnd = DoNotDisturbState()
+        self._foregroundState = ForegroundState()
         self._hasPendingInitialOverlay = False
         self._overlayWindow = OverlayWindow()
         self._overlayWindow.frameAvailabilityChanged.connect(self.overlayControlsChanged)
@@ -67,6 +75,7 @@ class MainWindow(QMainWindow):
         assert app is not None
         app.aboutToQuit.connect(self._closeOverlay)
         app.aboutToQuit.connect(self._closeSettingsDialog)
+        self._syncOverlayRestrictions()
 
     @property
     def appSettings(self) -> AppSettings:
@@ -118,22 +127,22 @@ class MainWindow(QMainWindow):
         """현재 설정과 방해 금지 상태에서 새 기사를 요청할 수 있는지 반환한다."""
         return (
             self._appSettings.display_enabled
-            and not self._dnd.isFullscreen()
+            and self._dnd.canShowOverlay()
             and not self.isNewsDisplayPaused()
         )
 
     def showInitialOverlay(self) -> None:
-        """개발용 첫 표시를 요청하고 전체화면이면 해제까지 기다린다."""
+        """개발용 첫 표시를 요청하고 자동 숨김이 풀릴 때까지 기다린다."""
         if not self._appSettings.display_enabled or not self._overlayWindow.hasFrame():
             return
-        if self._dnd.isFullscreen():
+        if not self._dnd.canShowOverlay():
             self._hasPendingInitialOverlay = True
             self.overlayControlsChanged.emit()
         else:
             self.showOverlay()
 
     def showOverlay(self) -> None:
-        """전체화면 상태를 확인한 뒤 기존 오버레이를 표시한다."""
+        """현재 표시 제한을 확인한 뒤 기존 오버레이를 표시한다."""
         if self.canShowOverlay():
             self._hasPendingInitialOverlay = False
             self._presentation.start()
@@ -166,12 +175,36 @@ class MainWindow(QMainWindow):
 
     @Slot(bool)
     def setFullscreen(self, isActive: bool) -> None:
-        """전체화면 진입·해제에 맞춰 기존 오버레이를 숨기거나 복구한다."""
-        isVisible = self._dnd.setFullscreen(isActive, self._overlayWindow.isVisible())
-        if not isActive and self._hasPendingInitialOverlay:
+        """다른 전면 앱 정보는 유지하면서 전체화면 상태만 갱신한다."""
+        self._foregroundState = replace(self._foregroundState, isFullscreen=isActive)
+        self._syncOverlayRestrictions()
+
+    @Slot(object)
+    def setForegroundState(self, state: ForegroundState) -> None:
+        """전면 앱과 전체화면 상태를 적용한다."""
+        if state.isOwnWindow:
+            # 설정에 포커스가 와도 직전 앱에 적용한 자동 숨김은 유지한다.
+            return
+        self._foregroundState = state
+        self._syncOverlayRestrictions()
+
+    def _syncOverlayRestrictions(self) -> None:
+        """자동 숨김과 복구를 한 번 반영하고 트레이와 조회 상태를 갱신한다."""
+        state = self._foregroundState
+        isAppBlocked = appDisplayAction(self._appSettings, state.executablePath) == "hide"
+        isVisible = self._dnd.setRestrictions(
+            isFullscreen=state.isFullscreen,
+            isAppBlocked=isAppBlocked,
+            isOverlayVisible=self._overlayWindow.isVisible(),
+        )
+        if self._dnd.canShowOverlay() and self._hasPendingInitialOverlay:
             self._hasPendingInitialOverlay = False
             self.showOverlay()
-        elif isVisible is True and self._overlayWindow.hasFrame():
+        elif (
+            isVisible is True
+            and self._appSettings.display_enabled
+            and self._overlayWindow.hasFrame()
+        ):
             self._presentation.resume()
             self._overlayWindow.show()
         elif isVisible is False:
@@ -180,7 +213,7 @@ class MainWindow(QMainWindow):
         self.overlayControlsChanged.emit()
 
     def toggleOverlay(self) -> None:
-        """오버레이를 전환하거나 전체화면 중 자동 복구를 취소한다."""
+        """오버레이를 전환하거나 자동 숨김 중 복구를 취소한다."""
         if self.canHideOverlay():
             self.hideOverlay()
         else:
@@ -265,7 +298,7 @@ class MainWindow(QMainWindow):
             self.hideOverlay()
         if previousSettings.show_over_other_windows != settings.show_over_other_windows:
             self._setShowOverOtherWindows(settings.show_over_other_windows)
-        self.overlayControlsChanged.emit()
+        self._syncOverlayRestrictions()
         dialog.accept()
 
     def _setShowOverOtherWindows(self, isAboveOthers: bool) -> None:
@@ -308,8 +341,8 @@ class MainWindow(QMainWindow):
 
     @Slot(bool)
     def _setHoverPaused(self, isHovered: bool) -> None:
-        """전체화면 복구 대기 중에는 카드 닫기가 재생을 재개하지 않게 한다."""
-        if self._overlayWindow.isVisible() and not self._dnd.isFullscreen():
+        """자동 숨김 후 카드가 닫혀도 재생을 재개하지 않는다."""
+        if self._overlayWindow.isVisible() and self._dnd.canShowOverlay():
             self._presentation.setHoverPaused(isHovered)
 
     @Slot()
