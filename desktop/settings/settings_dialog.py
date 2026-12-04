@@ -9,8 +9,10 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QFrame,
     QGroupBox,
     QLabel,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -18,11 +20,14 @@ from PySide6.QtWidgets import (
 from desktop.settings.app_rules import AppRulesEditor
 from desktop.settings.server_status import SettingsStatus
 from desktop.settings.settings_store import ALLOWED_DISPLAY_INTERVALS, AppSettings
+from desktop.settings.settings_style import SETTINGS_STYLE
 from shared.config import SERVER_URL
 
-_DIALOG_MIN_WIDTH = 380
-_DIALOG_MARGINS = (16, 16, 16, 16)
+_DIALOG_WIDTH = 520
+_DIALOG_MIN_WIDTH = 360
+_DIALOG_MARGINS = (20, 16, 20, 16)
 _DIALOG_SPACING = 12
+_SCREEN_GAP = 48
 
 
 class SettingsDialog(QDialog):
@@ -41,10 +46,16 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self._appSettings = appSettings
         self.setWindowTitle("설정")
+        self.setObjectName("settingsDialog")
         self.setMinimumWidth(_DIALOG_MIN_WIDTH)
         self.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
 
-        displayGroup = QGroupBox("표시 설정", self)
+        title = QLabel("설정", self)
+        title.setObjectName("settingsTitle")
+
+        content = QWidget(self)
+        content.setObjectName("settingsContent")
+        displayGroup = QGroupBox("표시 설정", content)
         self._displayEnabled = QCheckBox("뉴스 표시 켜기", displayGroup)
         self._displayEnabled.setObjectName("displayEnabled")
         self._displayEnabled.setChecked(appSettings.display_enabled)
@@ -64,28 +75,75 @@ class SettingsDialog(QDialog):
         displayLayout.addRow("표시 간격", self._displayInterval)
         displayLayout.addRow(self._showOverOtherWindows)
 
-        self._appRules = AppRulesEditor(appSettings, self)
-        self._saveError = QLabel("설정을 저장할 수 없습니다. 다시 시도해 주세요.", self)
+        self._appRules = AppRulesEditor(appSettings, content)
+        serverStatus = SettingsStatus(serverUrl, content)
+        contentLayout = QVBoxLayout(content)
+        contentLayout.setContentsMargins(0, 0, 0, 0)
+        contentLayout.setSpacing(_DIALOG_SPACING)
+        for section in (displayGroup, self._appRules, serverStatus):
+            section.setObjectName("settingsSection")
+            sectionForm = section.layout()
+            sectionForm.setContentsMargins(16, 24, 16, 14)
+            sectionForm.setHorizontalSpacing(16)
+            sectionForm.setVerticalSpacing(7)
+            sectionForm.setLabelAlignment(
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+            )
+            sectionForm.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+            sectionForm.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+            contentLayout.addWidget(section)
+        contentLayout.addStretch(1)
+
+        scroll = QScrollArea(self)
+        scroll.setObjectName("settingsScroll")
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        scroll.setWidget(content)
+
+        footer = QFrame(self)
+        footer.setObjectName("settingsFooter")
+        self._saveError = QLabel("설정을 저장할 수 없습니다. 다시 시도해 주세요.", footer)
         self._saveError.setObjectName("saveError")
         self._saveError.setWordWrap(True)
         self._saveError.hide()
 
         buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel, self
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel, footer
         )
-        buttons.button(QDialogButtonBox.StandardButton.Save).setText("저장")
-        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("취소")
+        saveButton = buttons.button(QDialogButtonBox.StandardButton.Save)
+        saveButton.setText("저장")
+        saveButton.setObjectName("saveSettingsButton")
+        cancelButton = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        cancelButton.setText("취소")
+        footerLayout = QVBoxLayout(footer)
+        footerLayout.setContentsMargins(0, 10, 0, 0)
+        footerLayout.setSpacing(8)
+        footerLayout.addWidget(self._saveError)
+        footerLayout.addWidget(buttons)
         buttons.accepted.connect(self._requestSave)
         buttons.rejected.connect(self.reject)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(*_DIALOG_MARGINS)
         layout.setSpacing(_DIALOG_SPACING)
-        layout.addWidget(displayGroup)
-        layout.addWidget(self._appRules)
-        layout.addWidget(SettingsStatus(serverUrl, self))
-        layout.addWidget(self._saveError)
-        layout.addWidget(buttons)
+        layout.addWidget(title)
+        layout.addWidget(scroll, 1)
+        layout.addWidget(footer)
+        self.setStyleSheet(SETTINGS_STYLE)
+        self.ensurePolished()
+
+        available = self.screen().availableGeometry()
+        contentHeight = content.sizeHint().height()
+        outerHeight = title.sizeHint().height() + footer.sizeHint().height()
+        margins = layout.contentsMargins()
+        preferredHeight = contentHeight + outerHeight + margins.top() + margins.bottom()
+        preferredHeight += 3 * layout.spacing()
+        self.resize(
+            min(_DIALOG_WIDTH, available.width() - _SCREEN_GAP),
+            min(preferredHeight, available.height() - _SCREEN_GAP),
+        )
 
     def showSaveError(self) -> None:
         """저장 오류를 팝업 안에 표시하고 다시 저장할 수 있도록 한다."""
