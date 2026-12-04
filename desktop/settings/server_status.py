@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from PySide6.QtCore import QTimer, Slot
+from PySide6.QtCore import Qt, QTimer, Slot
 from PySide6.QtGui import QHideEvent, QShowEvent
 from PySide6.QtWidgets import QFormLayout, QGroupBox, QLabel, QWidget
 
@@ -26,13 +26,13 @@ class SettingsStatus(QGroupBox):
         super().__init__("서버 상태", parent)
         self._status = QLabel(self)
         self._status.setObjectName("serverStatus")
-        statusFont = self._status.font()
-        statusFont.setBold(True)
-        self._status.setFont(statusFont)
+        self._status.setProperty("statusTone", "pending")
         self._lastCollectedAt = QLabel(self)
         self._lastCollectedAt.setObjectName("lastCollectedAt")
+        self._lastCollectedAt.setWordWrap(True)
         layout = QFormLayout(self)
         layout.addRow("연결 상태", self._status)
+        layout.setAlignment(self._status, Qt.AlignmentFlag.AlignLeft)
         layout.addRow("마지막 뉴스 수집", self._lastCollectedAt)
 
         self._client = HealthClient(serverUrl, self)
@@ -45,7 +45,7 @@ class SettingsStatus(QGroupBox):
     def showEvent(self, event: QShowEvent) -> None:
         """팝업을 열 때 이전 표시 대신 현재 서버 상태를 바로 확인한다."""
         super().showEvent(event)
-        self._status.setText("확인 중…")
+        self._setStatus("확인 중…", "pending")
         self._lastCollectedAt.setText("—")
         self._client.checkHealth()
 
@@ -62,7 +62,10 @@ class SettingsStatus(QGroupBox):
             return
 
         if isinstance(result, Health):
-            self._status.setText("정상" if result.ok else "서버 상태 이상")
+            if result.ok:
+                self._setStatus("정상", "healthy")
+            else:
+                self._setStatus("서버 상태 이상", "unhealthy")
             collectedAt = result.last_collected_at
             self._lastCollectedAt.setText(
                 datetime.fromisoformat(collectedAt).strftime("%Y.%m.%d %H:%M KST")
@@ -73,7 +76,17 @@ class SettingsStatus(QGroupBox):
             statusText = _ERROR_MESSAGES[result.kind]
             if result.statusCode is not None:
                 statusText += f" (HTTP {result.statusCode})"
-            self._status.setText(statusText)
+            self._setStatus(statusText, "unhealthy")
             self._lastCollectedAt.setText("확인할 수 없음")
 
         self._refreshTimer.start()
+
+    def _setStatus(self, text: str, tone: str) -> None:
+        self._status.setText(text)
+        if self._status.property("statusTone") != tone:
+            self._status.setProperty("statusTone", tone)
+            # 동적 속성이 바뀌었을 때 현재 상태의 스타일을 다시 적용한다.
+            style = self._status.style()
+            style.unpolish(self._status)
+            style.polish(self._status)
+            self._status.update()

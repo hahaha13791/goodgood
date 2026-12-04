@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-_CHEVRON_PATH = Path(__file__).with_name("chevron_down.svg").as_posix()
+_ASSET_DIR = Path(__file__).resolve().parent.as_posix()
 
 SETTINGS_STYLE = """
 QDialog#settingsDialog, QWidget#settingsContent {
@@ -16,8 +16,28 @@ QLabel#settingsTitle {
     font-size: 20pt;
     font-weight: bold;
 }
+QCheckBox {
+    border: 2px solid transparent;
+    border-radius: 6px;
+    padding: 2px 6px;
+    spacing: 7px;
+}
+QCheckBox::indicator {
+    width: 32px;
+    height: 18px;
+}
+QCheckBox::indicator:checked {
+    image: url("__ASSET_DIR__/toggle_on.svg");
+}
+QCheckBox::indicator:unchecked {
+    image: url("__ASSET_DIR__/toggle_off.svg");
+}
 QScrollArea#settingsScroll {
     background: transparent;
+}
+QScrollArea#settingsScroll:focus {
+    border: 2px solid #205bcc;
+    border-radius: 8px;
 }
 QGroupBox#settingsSection {
     background: #ffffff;
@@ -49,7 +69,7 @@ QComboBox::drop-down {
     border: none;
 }
 QComboBox::down-arrow {
-    image: url("__CHEVRON__");
+    image: url("__ASSET_DIR__/chevron_down.svg");
     width: 11px;
     height: 7px;
 }
@@ -88,4 +108,33 @@ QPushButton#saveSettingsButton:hover {
     background: #184aaf;
     border-color: #184aaf;
 }
-""".replace("__CHEVRON__", _CHEVRON_PATH)
+QCheckBox:focus, QComboBox:focus, QLineEdit:focus, QPushButton:focus {
+    border: 2px solid #205bcc;
+}
+QPushButton#saveSettingsButton:focus {
+    border: 2px dashed #102957;
+}
+QLabel#serverStatus {
+    border-radius: 8px;
+    font-weight: bold;
+    padding: 2px 8px;
+}
+QLabel#serverStatus[statusTone="pending"] {
+    background: #edf0f4;
+    color: #364359;
+}
+QLabel#serverStatus[statusTone="healthy"] {
+    background: #e4f3e9;
+    color: #195737;
+}
+QLabel#serverStatus[statusTone="unhealthy"], QLabel#saveError {
+    background: #fff0ef;
+    color: #8b2827;
+}
+QLabel#saveError {
+    border: 1px solid #e8b7b5;
+    border-radius: 7px;
+    font-weight: bold;
+    padding: 6px 9px;
+}
+""".replace("__ASSET_DIR__", _ASSET_DIR)

@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from PySide6.QtCore import Qt, Signal, Slot
+from PySide6.QtCore import Qt, QTimer, Signal, Slot
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -24,10 +24,25 @@ from desktop.settings.settings_style import SETTINGS_STYLE
 from shared.config import SERVER_URL
 
 _DIALOG_WIDTH = 520
-_DIALOG_MIN_WIDTH = 360
+_DIALOG_MIN_WIDTH = 470
 _DIALOG_MARGINS = (20, 16, 20, 16)
 _DIALOG_SPACING = 12
 _SCREEN_GAP = 48
+
+
+class _SettingsToggle(QCheckBox):
+    """체크박스 동작과 접근성 이름을 유지하면서 현재 상태를 글자로 표시한다."""
+
+    def __init__(self, name: str, isChecked: bool, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setAccessibleName(name)
+        self.setChecked(isChecked)
+        self._showState(isChecked)
+        self.toggled.connect(self._showState)
+
+    @Slot(bool)
+    def _showState(self, isChecked: bool) -> None:
+        self.setText("켜짐" if isChecked else "꺼짐")
 
 
 class SettingsDialog(QDialog):
@@ -47,7 +62,6 @@ class SettingsDialog(QDialog):
         self._appSettings = appSettings
         self.setWindowTitle("설정")
         self.setObjectName("settingsDialog")
-        self.setMinimumWidth(_DIALOG_MIN_WIDTH)
         self.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
 
         title = QLabel("설정", self)
@@ -56,9 +70,10 @@ class SettingsDialog(QDialog):
         content = QWidget(self)
         content.setObjectName("settingsContent")
         displayGroup = QGroupBox("표시 설정", content)
-        self._displayEnabled = QCheckBox("뉴스 표시 켜기", displayGroup)
+        self._displayEnabled = _SettingsToggle(
+            "뉴스 표시", appSettings.display_enabled, displayGroup
+        )
         self._displayEnabled.setObjectName("displayEnabled")
-        self._displayEnabled.setChecked(appSettings.display_enabled)
         self._displayInterval = QComboBox(displayGroup)
         self._displayInterval.setObjectName("displayInterval")
         for minutes in ALLOWED_DISPLAY_INTERVALS:
@@ -66,14 +81,19 @@ class SettingsDialog(QDialog):
         self._displayInterval.setCurrentIndex(
             self._displayInterval.findData(appSettings.display_interval_minutes)
         )
-        self._showOverOtherWindows = QCheckBox("다른 창 위에 표시", displayGroup)
+        self._showOverOtherWindows = _SettingsToggle(
+            "다른 창 위에 표시", appSettings.show_over_other_windows, displayGroup
+        )
         self._showOverOtherWindows.setObjectName("showOverOtherWindows")
-        self._showOverOtherWindows.setChecked(appSettings.show_over_other_windows)
 
         displayLayout = QFormLayout(displayGroup)
-        displayLayout.addRow(self._displayEnabled)
+        displayLayout.addRow(self._displayEnabled.accessibleName(), self._displayEnabled)
+        displayLayout.setAlignment(self._displayEnabled, Qt.AlignmentFlag.AlignLeft)
         displayLayout.addRow("표시 간격", self._displayInterval)
-        displayLayout.addRow(self._showOverOtherWindows)
+        displayLayout.addRow(
+            self._showOverOtherWindows.accessibleName(), self._showOverOtherWindows
+        )
+        displayLayout.setAlignment(self._showOverOtherWindows, Qt.AlignmentFlag.AlignLeft)
 
         self._appRules = AppRulesEditor(appSettings, content)
         serverStatus = SettingsStatus(serverUrl, content)
@@ -94,17 +114,19 @@ class SettingsDialog(QDialog):
             contentLayout.addWidget(section)
         contentLayout.addStretch(1)
 
-        scroll = QScrollArea(self)
-        scroll.setObjectName("settingsScroll")
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        scroll.setWidget(content)
+        self._scroll = QScrollArea(self)
+        self._scroll.setObjectName("settingsScroll")
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setAccessibleName("설정 항목")
+        self._scroll.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._scroll.setWidget(content)
 
         footer = QFrame(self)
         footer.setObjectName("settingsFooter")
-        self._saveError = QLabel("설정을 저장할 수 없습니다. 다시 시도해 주세요.", footer)
+        self._saveError = QLabel(
+            "저장 실패 · 설정을 저장할 수 없습니다. 다시 시도해 주세요.", footer
+        )
         self._saveError.setObjectName("saveError")
         self._saveError.setWordWrap(True)
         self._saveError.hide()
@@ -129,21 +151,36 @@ class SettingsDialog(QDialog):
         layout.setContentsMargins(*_DIALOG_MARGINS)
         layout.setSpacing(_DIALOG_SPACING)
         layout.addWidget(title)
-        layout.addWidget(scroll, 1)
+        layout.addWidget(self._scroll, 1)
         layout.addWidget(footer)
         self.setStyleSheet(SETTINGS_STYLE)
         self.ensurePolished()
 
         available = self.screen().availableGeometry()
+        availableWidth = available.width() - _SCREEN_GAP
+        self.setMinimumWidth(min(_DIALOG_MIN_WIDTH, availableWidth))
         contentHeight = content.sizeHint().height()
         outerHeight = title.sizeHint().height() + footer.sizeHint().height()
         margins = layout.contentsMargins()
         preferredHeight = contentHeight + outerHeight + margins.top() + margins.bottom()
         preferredHeight += 3 * layout.spacing()
         self.resize(
-            min(_DIALOG_WIDTH, available.width() - _SCREEN_GAP),
+            min(_DIALOG_WIDTH, availableWidth),
             min(preferredHeight, available.height() - _SCREEN_GAP),
         )
+        self._displayEnabled.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def focusNextPrevChild(self, isNext: bool) -> bool:
+        """작은 창에서 탭으로 이동한 입력을 스크롤 영역 안에 표시한다."""
+        hasMoved = super().focusNextPrevChild(isNext)
+        if hasMoved:
+            QTimer.singleShot(0, self, self._revealFocusedInput)
+        return hasMoved
+
+    def _revealFocusedInput(self) -> None:
+        focused = self.focusWidget()
+        if focused is not None and self._scroll.widget().isAncestorOf(focused):
+            self._scroll.ensureWidgetVisible(focused, 0, 6)
 
     def showSaveError(self) -> None:
         """저장 오류를 팝업 안에 표시하고 다시 저장할 수 있도록 한다."""

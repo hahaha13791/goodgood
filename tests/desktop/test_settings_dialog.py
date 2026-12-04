@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from dataclasses import replace
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
 )
 
 from desktop.settings import app_rules
@@ -113,7 +114,71 @@ def test_save_error_is_visible_without_discarding_input(settingsDialog: Settings
 
     assert settingsDialog.isVisible()
     assert saveError.isVisible()
+    assert "저장 실패" in saveError.text()
     assert interval.currentData() == 15
+
+
+def test_keyboard_toggle_displays_state_with_stable_accessible_name(
+    settingsDialog: SettingsDialog,
+) -> None:
+    """스페이스로 상태를 바꾸면 글자도 바뀌고 입력 이름은 유지된다."""
+    toggle = settingsDialog.findChild(QCheckBox, "displayEnabled")
+    assert toggle.text() == "켜짐"
+
+    QTest.keyClick(toggle, Qt.Key.Key_Space)
+
+    assert not toggle.isChecked()
+    assert toggle.text() == "꺼짐"
+    assert toggle.accessibleName() == "뉴스 표시"
+
+
+def test_short_dialog_scrolls_to_keyboard_focus_and_keeps_footer_visible(
+    qtApp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """작은 창에서도 탭으로 앱 규칙을 찾고 저장·취소 버튼을 계속 볼 수 있다."""
+    runningApp = RunningApp(executablePath=r"C:\Apps\Notes.exe", name="메모 앱")
+    monkeypatch.setattr(app_rules, "runningApps", lambda: (runningApp,))
+    dialog = SettingsDialog(DEFAULT_SETTINGS)
+    dialog.resize(dialog.minimumWidth(), 310)
+    try:
+        dialog.show()
+        scroll = dialog.findChild(QScrollArea, "settingsScroll")
+        toggle = dialog.findChild(QCheckBox, "displayEnabled")
+        buttons = dialog.findChild(QDialogButtonBox)
+        toggle.setFocus()
+        qtApp.processEvents()
+
+        for fieldName in (
+            "displayInterval",
+            "showOverOtherWindows",
+            "unlistedAppAction",
+            "ruleApps",
+            "refreshRuleApps",
+            "ruleAppPath",
+            "selectedAppAction",
+        ):
+            QTest.keyClick(dialog.focusWidget(), Qt.Key.Key_Tab)
+            qtApp.processEvents()
+            focused = dialog.focusWidget()
+            assert focused.objectName() == fieldName
+            focusedRect = QRect(focused.mapTo(scroll.viewport(), QPoint()), focused.size())
+            assert scroll.viewport().rect().contains(focusedRect)
+
+        assert scroll.verticalScrollBar().value() > 0
+        assert scroll.horizontalScrollBar().maximum() == 0
+
+        scroll.setFocus()
+        QTest.keyClick(scroll, Qt.Key.Key_PageDown)
+        qtApp.processEvents()
+
+        collectedAt = dialog.findChild(QLabel, "lastCollectedAt")
+        collectedRect = QRect(collectedAt.mapTo(scroll.viewport(), QPoint()), collectedAt.size())
+        assert scroll.viewport().rect().contains(collectedRect)
+        for standardButton in (buttons.StandardButton.Save, buttons.StandardButton.Cancel):
+            button = buttons.button(standardButton)
+            assert dialog.rect().contains(QRect(button.mapTo(dialog, QPoint()), button.size()))
+    finally:
+        dialog.close()
 
 
 def test_refresh_and_edit_running_app_with_keyboard(

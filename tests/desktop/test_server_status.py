@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterator
 
 import pytest
 from PySide6.QtCore import QObject, Signal
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QVBoxLayout
 
@@ -96,6 +97,33 @@ def test_server_status_displays_health_result_and_collection_time(
     client.completed.emit(result)
 
     assert _labels(status) == expected
+
+
+def test_server_status_style_follows_connection_changes(
+    statusDialog: Callable[[], tuple[QDialog, SettingsStatus, FakeHealthClient]],
+) -> None:
+    """조회 중, 오류, 정상 안내에 각각 해당하는 상태 스타일을 다시 그린다."""
+    dialog, status, client = statusDialog()
+    dialog.setStyleSheet(
+        'QLabel[statusTone="pending"] { color: #445566; }'
+        'QLabel[statusTone="unhealthy"] { color: #883322; }'
+        'QLabel[statusTone="healthy"] { color: #226644; }'
+    )
+    label = status.findChild(QLabel, "serverStatus")
+    assert label is not None
+
+    dialog.show()
+    assert label.palette().color(QPalette.ColorRole.WindowText) == QColor("#445566")
+
+    client.completed.emit(HealthFailure(HealthError.CONNECTION))
+    assert label.palette().color(QPalette.ColorRole.WindowText) == QColor("#883322")
+
+    client.completed.emit(Health(ok=True, last_collected_at=None))
+    assert label.palette().color(QPalette.ColorRole.WindowText) == QColor("#226644")
+
+    dialog.hide()
+    dialog.show()
+    assert label.palette().color(QPalette.ColorRole.WindowText) == QColor("#445566")
 
 
 def test_server_status_polls_only_after_completion_and_recovers(
