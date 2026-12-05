@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Never
 
 import pytest
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, Qt, QTimer
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QIcon, QImage, QPixmap
 from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
@@ -35,6 +35,26 @@ class CloseEventCounter(QObject):
         return super().eventFilter(watched, event)
 
 
+class ControlledNewsRequest(QObject):
+    """트레이가 보는 즉시 조회 가능 여부와 안내를 테스트에서 제어한다."""
+
+    requestAvailabilityChanged = Signal()
+    manualRequestFinishedWithoutDisplay = Signal(str)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.isAvailable = False
+        self.requests = 0
+
+    def canRequestNow(self) -> bool:
+        return self.isAvailable
+
+    def requestNow(self) -> None:
+        self.requests += 1
+        self.isAvailable = False
+        self.requestAvailabilityChanged.emit()
+
+
 @pytest.fixture
 def trayIcons(monkeypatch: pytest.MonkeyPatch) -> list[QSystemTrayIcon]:
     """Qt 메뉴와 시그널을 유지하면서 네이티브 트레이 표시만 대체한다."""
@@ -47,6 +67,7 @@ def trayIcons(monkeypatch: pytest.MonkeyPatch) -> list[QSystemTrayIcon]:
             """아이콘 생성을 기록한다."""
             super().__init__(parent)
             self._visible = False
+            self.messages: list[tuple[str, str]] = []
             icons.append(self)
 
         @staticmethod
@@ -65,6 +86,10 @@ def trayIcons(monkeypatch: pytest.MonkeyPatch) -> list[QSystemTrayIcon]:
         def isVisible(self) -> bool:
             """아이콘의 현재 표시 상태를 반환한다."""
             return self._visible
+
+        def showMessage(self, title: str, message: str) -> None:
+            """트레이가 운영체제에 전달할 제목과 안내를 기록한다."""
+            self.messages.append((title, message))
 
     monkeypatch.setattr(tray_menu, "QSystemTrayIcon", OffscreenTrayIcon)
     return icons
@@ -154,6 +179,7 @@ def test_start_creates_visible_tray_icon_with_context_menu(
         "오버레이 표시",
         "오버레이 숨기기",
         None,
+        "지금 뉴스 보기",
         "뉴스 표시 일시정지",
         "뉴스 표시 재개",
         None,
@@ -164,9 +190,42 @@ def test_start_creates_visible_tray_icon_with_context_menu(
     assert _findAction(menu, "앱 종료").isEnabled()
     assert _findAction(menu, "오버레이 표시").isEnabled() == (not overlayVisible)
     assert _findAction(menu, "오버레이 숨기기").isEnabled() == overlayVisible
+    assert not _findAction(menu, "지금 뉴스 보기").isEnabled()
     assert not mainWindow.isNewsDisplayPaused()
     assert _findAction(menu, "뉴스 표시 일시정지").isEnabled()
     assert not _findAction(menu, "뉴스 표시 재개").isEnabled()
+
+
+def test_news_action_follows_scheduler_and_forwards_manual_feedback(
+    qtApp: QApplication, mainWindow: MainWindow, trayIcons: list[QSystemTrayIcon]
+) -> None:
+    """메뉴에서 즉시 조회하고 트레이가 열린 동안에만 결과 안내를 전달한다."""
+    schedule = ControlledNewsRequest()
+    tray = SystemTray(qtApp, mainWindow, scheduler=schedule)
+    try:
+        assert tray.start()
+        (icon,) = trayIcons
+        menu = icon.contextMenu()
+        assert isinstance(menu, QMenu)
+        action = _findAction(menu, "지금 뉴스 보기")
+        assert not action.isEnabled()
+
+        schedule.isAvailable = True
+        schedule.requestAvailabilityChanged.emit()
+        assert action.isEnabled()
+        action.trigger()
+        action.trigger()
+        assert schedule.requests == 1 and not action.isEnabled()
+
+        message = "지금 표시할 뉴스가 없습니다."
+        schedule.manualRequestFinishedWithoutDisplay.emit(message)
+        assert icon.messages == [("지금 뉴스 보기", message)]
+        tray.stop()
+        schedule.manualRequestFinishedWithoutDisplay.emit(message)
+        assert len(icon.messages) == 1
+    finally:
+        tray.stop()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 @pytest.mark.parametrize("useWindowIcon", (True, False), ids=("window", "application"))

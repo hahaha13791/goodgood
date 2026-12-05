@@ -29,6 +29,7 @@ class NewsScheduler(QObject):
     """한 건씩 조회, 다운로드, 표시한 뒤 다음 조회를 예약한다."""
 
     requestAvailabilityChanged = Signal()
+    manualRequestFinishedWithoutDisplay = Signal(str)
 
     def __init__(
         self,
@@ -63,6 +64,7 @@ class NewsScheduler(QObject):
 
         self._isRunning = False
         self._isRequestNowAvailable = False
+        self._isManualRequest = False
         self._phase = _Phase.WAITING
         self._pendingArticle: NextItem | None = None
         self._hasOpenedArticle = False
@@ -83,7 +85,7 @@ class NewsScheduler(QObject):
     def requestNow(self) -> None:
         """다음 자동 조회를 기다리지 않고 기존 조회 흐름을 한 번 시작한다."""
         if self.canRequestNow():
-            self._requestNext()
+            self._requestNext(isManual=True)
 
     @Slot()
     def stop(self) -> None:
@@ -139,16 +141,18 @@ class NewsScheduler(QObject):
     def _cancelRequests(self) -> None:
         self._phase = _Phase.WAITING
         self._pendingArticle = None
+        self._isManualRequest = False
         self._client.cancel()
         self._cache.cancel()
 
     @Slot()
-    def _requestNext(self) -> None:
+    def _requestNext(self, *, isManual: bool = False) -> None:
         if not self._canStartRequest():
             return
         self._timer.stop()
         self._remainingMs = 0
         self._phase = _Phase.FETCHING
+        self._isManualRequest = isManual
         self._client.fetchNext()
         self._syncRequestAvailability()
 
@@ -161,9 +165,11 @@ class NewsScheduler(QObject):
             self._phase = _Phase.PREPARING
             self._cache.prepareFrames(result.frames_url)
         else:
+            message = "지금 표시할 뉴스가 없습니다."
             if isinstance(result, ApiFailure):
                 _LOGGER.warning("다음 기사 조회에 실패했습니다. %s", result)
-            self._scheduleNext()
+                message = "뉴스를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요."
+            self._finishWithoutDisplay(message)
 
     @Slot(object)
     def _framesCompleted(self, result: Path | FrameFailure) -> None:
@@ -175,10 +181,11 @@ class NewsScheduler(QObject):
             self._phase = _Phase.PRESENTING
             self._hasOpenedArticle = False
             if self._window.showNewsArticle(result, article):
+                self._isManualRequest = False
                 return
         else:
             _LOGGER.warning("뉴스 프레임을 준비하지 못했습니다. %s", result)
-        self._scheduleNext()
+        self._finishWithoutDisplay("뉴스 이미지를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.")
 
     @Slot(object, bool)
     def _displayEnded(self, article: NextItem, isComplete: bool) -> None:
@@ -197,6 +204,13 @@ class NewsScheduler(QObject):
     def _eventCompleted(self, event: EventIn, failure: ApiFailure | None) -> None:
         if failure is not None:
             _LOGGER.warning("뉴스 %s 이벤트를 보내지 못했습니다. %s", event.event, failure)
+
+    def _finishWithoutDisplay(self, message: str) -> None:
+        isManual = self._isManualRequest
+        self._isManualRequest = False
+        self._scheduleNext()
+        if isManual:
+            self.manualRequestFinishedWithoutDisplay.emit(message)
 
     def _scheduleNext(self) -> None:
         self._phase = _Phase.WAITING

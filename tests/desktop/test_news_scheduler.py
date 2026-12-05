@@ -14,6 +14,7 @@ from desktop import main_window
 from desktop.animations.presentation import PRESENTATION_DURATION_MS
 from desktop.feed import scheduler
 from desktop.feed.api_client import ApiError, ApiFailure, HealthClient
+from desktop.feed.frame_cache import FrameError, FrameFailure
 from desktop.feed.scheduler import NewsScheduler
 from desktop.main_window import MainWindow
 from desktop.overlay_window import OverlayWindow
@@ -70,10 +71,10 @@ class PendingFrames(QObject):
         self.isPending = True
         return True
 
-    def finish(self, directory: Path) -> None:
+    def finish(self, result: Path | FrameFailure) -> None:
         assert self.isPending
         self.isPending = False
-        self.completed.emit(directory)
+        self.completed.emit(result)
 
     def cancel(self) -> None:
         if self.isPending:
@@ -192,6 +193,7 @@ def test_request_now_starts_only_one_request_before_the_wait_ends(
     """대기 중에만 다음 조회를 앞당기고 조회·다운로드·표시 동안 추가 요청은 무시한다."""
     run = runningSchedule
     availability = QSignalSpy(run.schedule.requestAvailabilityChanged)
+    notices = QSignalSpy(run.schedule.manualRequestFinishedWithoutDisplay)
     run.schedule.requestNow()
     assert run.news.requests == 1
 
@@ -218,6 +220,7 @@ def test_request_now_starts_only_one_request_before_the_wait_ends(
     assert run.events.events == [EventIn(id=run.article.id, event="shown")]
     assert run.schedule._timer.isActive() and run.schedule.canRequestNow()
     assert availability.count() == 3
+    assert notices.count() == 0
 
 
 @pytest.mark.parametrize(
@@ -291,6 +294,75 @@ def test_request_now_does_not_replace_a_separately_shown_overlay(
     assert not run.schedule.canRequestNow() and availability.count() == 3
     run.schedule.requestNow()
     assert run.news.requests == 1
+
+
+@pytest.mark.parametrize("isManual", (False, True), ids=("automatic", "manual"))
+@pytest.mark.parametrize(
+    ("outcome", "expectedMessage"),
+    (
+        ("empty", "지금 표시할 뉴스가 없습니다."),
+        ("request-failed", "뉴스를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요."),
+        ("frames-failed", "뉴스 이미지를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요."),
+        ("frames-missing", "뉴스 이미지를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요."),
+    ),
+)
+def test_unshown_news_reschedules_and_only_manual_requests_notify(
+    runningSchedule: RunningSchedule, isManual: bool, outcome: str, expectedMessage: str
+) -> None:
+    """기사 없음과 조회·준비 실패 뒤 예약을 살리고 수동 조회에만 이유를 알린다."""
+    run = runningSchedule
+    timer = run.schedule._timer
+    notices: list[tuple[str, bool]] = []
+    run.schedule.manualRequestFinishedWithoutDisplay.connect(
+        lambda message: notices.append((message, timer.isActive()))
+    )
+    if isManual:
+        run.news.finish(None)
+        run.schedule.requestNow()
+
+    if outcome == "empty":
+        run.news.finish(None)
+    elif outcome == "request-failed":
+        run.news.finish(ApiFailure(ApiError.HTTP, 503))
+    else:
+        run.news.finish(run.article)
+        if outcome == "frames-failed":
+            run.frames.finish(FrameFailure(FrameError.HTTP, 503))
+        else:
+            run.frames.finish(run.directory / "missing")
+
+    assert notices == ([(expectedMessage, True)] if isManual else [])
+    assert run.window.overlayWindow.isHidden() and not run.events.events
+    assert timer.isActive()
+    assert timer.interval() == DEFAULT_SETTINGS.display_interval_minutes * _MINUTE_MS
+    requestCount = run.news.requests
+    run.elapseInterval()
+    assert run.news.requests == requestCount + 1 and run.news.isPending
+    run.news.finish(None)
+    assert notices == ([(expectedMessage, True)] if isManual else [])
+
+
+@pytest.mark.parametrize("isPreparing", (False, True), ids=("news", "frames"))
+def test_cancelled_manual_request_does_not_notify_on_late_failure(
+    runningSchedule: RunningSchedule, isPreparing: bool
+) -> None:
+    """제한으로 취소한 수동 조회의 늦은 실패를 무시하고 다음 자동 조회도 조용히 처리한다."""
+    run = runningSchedule
+    run.news.finish(None)
+    run.schedule.requestNow()
+    if isPreparing:
+        run.news.finish(run.article)
+    notices = QSignalSpy(run.schedule.manualRequestFinishedWithoutDisplay)
+
+    run.window.pauseNewsDisplay()
+    run.news.completed.emit(ApiFailure(ApiError.HTTP, 503))
+    run.frames.completed.emit(FrameFailure(FrameError.HTTP, 503))
+    assert notices.count() == 0 and not run.schedule._timer.isActive()
+
+    run.window.resumeNewsDisplay()
+    assert run.news.requests == 3 and run.news.isPending
+    run.news.finish(None)
+    assert notices.count() == 0 and run.schedule._timer.isActive()
 
 
 @pytest.mark.parametrize("intervalMin", (15, 60))

@@ -5,9 +5,11 @@ import logging
 from PySide6.QtCore import QMetaObject, QObject, Qt, Signal, Slot
 from PySide6.QtWidgets import QApplication, QMenu, QStyle, QSystemTrayIcon
 
+from desktop.feed.scheduler import NewsScheduler
 from desktop.main_window import MainWindow
 
 _LOGGER = logging.getLogger(__name__)
+_REQUEST_NOW_LABEL = "지금 뉴스 보기"
 
 
 class SystemTray(QObject):
@@ -15,14 +17,17 @@ class SystemTray(QObject):
 
     settingsRequested = Signal()
 
-    def __init__(self, app: QApplication, window: MainWindow) -> None:
+    def __init__(
+        self, app: QApplication, window: MainWindow, *, scheduler: NewsScheduler | None = None
+    ) -> None:
         """트레이를 준비하고 앱 종료 시 정리하도록 연결한다."""
         super().__init__()
         self._app = app
         self._window = window
+        self._scheduler = scheduler
         self._icon: QSystemTrayIcon | None = None
         self._menu: QMenu | None = None
-        self._overlayConnections: list[QMetaObject.Connection] = []
+        self._menuConnections: list[QMetaObject.Connection] = []
         self._quitOnLastWindowClosed: bool
         app.aboutToQuit.connect(self.stop)
 
@@ -73,6 +78,7 @@ class SystemTray(QObject):
     def _configureMenu(self, menu: QMenu) -> None:
         """트레이 메뉴를 구성하고 오버레이와 뉴스 표시의 상태를 반영한다."""
         window = self._window
+        scheduler = self._scheduler
         menu.addAction("메인 창 열기", self._showMainWindow)
         settingsAction = menu.addAction("설정")
         settingsAction.triggered.connect(self.settingsRequested)
@@ -80,6 +86,9 @@ class SystemTray(QObject):
         showAction = menu.addAction("오버레이 표시", window.showOverlay)
         hideAction = menu.addAction("오버레이 숨기기", window.hideOverlay)
         menu.addSeparator()
+        requestNowAction = menu.addAction(_REQUEST_NOW_LABEL)
+        if scheduler is not None:
+            requestNowAction.triggered.connect(scheduler.requestNow)
         pauseAction = menu.addAction("뉴스 표시 일시정지", window.pauseNewsDisplay)
         resumeAction = menu.addAction("뉴스 표시 재개", window.resumeNewsDisplay)
         menu.addSeparator()
@@ -89,25 +98,37 @@ class SystemTray(QObject):
 
         def syncActions() -> None:
             """현재 오버레이와 뉴스 표시 상태에서 실행할 수 있는 항목을 활성화한다."""
-            newsPaused = window.isNewsDisplayPaused()
+            isNewsPaused = window.isNewsDisplayPaused()
             showAction.setEnabled(window.canShowOverlay())
             hideAction.setEnabled(window.canHideOverlay())
-            pauseAction.setEnabled(not newsPaused)
-            resumeAction.setEnabled(newsPaused)
+            requestNowAction.setEnabled(scheduler is not None and scheduler.canRequestNow())
+            pauseAction.setEnabled(not isNewsPaused)
+            resumeAction.setEnabled(isNewsPaused)
 
         menu.aboutToShow.connect(syncActions)
-        self._overlayConnections.append(overlay.visibilityChanged.connect(syncActions))
-        self._overlayConnections.append(window.overlayControlsChanged.connect(syncActions))
+        self._menuConnections.append(overlay.visibilityChanged.connect(syncActions))
+        self._menuConnections.append(window.overlayControlsChanged.connect(syncActions))
+        if scheduler is not None:
+            self._menuConnections.append(scheduler.requestAvailabilityChanged.connect(syncActions))
+            self._menuConnections.append(
+                scheduler.manualRequestFinishedWithoutDisplay.connect(self._showRequestNowMessage)
+            )
         for action in (showAction, hideAction, pauseAction, resumeAction):
             action.triggered.connect(syncActions)
         syncActions()
 
+    @Slot(str)
+    def _showRequestNowMessage(self, message: str) -> None:
+        """메뉴에서 요청했지만 뉴스가 표시되지 않은 이유를 트레이로 안내한다."""
+        if self._icon is not None:
+            self._icon.showMessage(_REQUEST_NOW_LABEL, message)
+
     def _releaseResources(self) -> None:
         """신호 연결을 해제하고 아이콘과 메뉴를 다음 Qt 이벤트에서 삭제한다."""
-        # 오버레이와 메인 창은 트레이가 사라진 뒤에도 남을 수 있다.
-        for connection in self._overlayConnections:
+        # 창과 스케줄러는 트레이가 사라진 뒤에도 남을 수 있다.
+        for connection in self._menuConnections:
             QObject.disconnect(connection)
-        self._overlayConnections.clear()
+        self._menuConnections.clear()
         if self._icon is not None:
             self._icon.hide()
             self._icon.deleteLater()
