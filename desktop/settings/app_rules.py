@@ -18,6 +18,7 @@ from desktop.settings.settings_store import AppSettings, normalizeExecutablePath
 from desktop.system.do_not_disturb import runningApps
 
 _ACTIONS = (("표시", "show"), ("숨김", "hide"))
+_APPS_ROW_SPACING = 8
 
 
 class AppRulesEditor(QGroupBox):
@@ -38,7 +39,7 @@ class AppRulesEditor(QGroupBox):
 
         self._apps = QComboBox(self)
         self._apps.setObjectName("ruleApps")
-        self._apps.setAccessibleName("실행 앱과 저장된 앱")
+        self._apps.setAccessibleDescription("실행 중인 앱과 규칙을 저장한 앱을 고를 수 있습니다.")
         self._apps.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
@@ -48,8 +49,11 @@ class AppRulesEditor(QGroupBox):
         refreshButton.setAutoDefault(False)
         refreshButton.clicked.connect(self._refreshApps)
         appsRow = QHBoxLayout()
+        appsRow.setSpacing(_APPS_ROW_SPACING)
         appsRow.addWidget(self._apps, 1)
         appsRow.addWidget(refreshButton)
+        appsLabel = QLabel("앱 선택", self)
+        appsLabel.setBuddy(self._apps)
 
         self._path = QLineEdit(self)
         self._path.setObjectName("ruleAppPath")
@@ -65,7 +69,7 @@ class AppRulesEditor(QGroupBox):
 
         layout = QFormLayout(self)
         layout.addRow("미등록 앱", self._defaultAction)
-        layout.addRow("앱 선택", appsRow)
+        layout.addRow(appsLabel, appsRow)
         layout.addRow("실행 경로", self._path)
         layout.addRow("선택한 앱 규칙", self._action)
         layout.addRow(self._status)
@@ -112,6 +116,7 @@ class AppRulesEditor(QGroupBox):
     def _showSelectedRule(self) -> None:
         path = self._apps.currentData()
         self._path.setText(path or "")
+        self._path.setToolTip(path or "")
         self._path.setCursorPosition(0)
         self._action.setEnabled(path is not None)
         action = self._rules.get(path)
