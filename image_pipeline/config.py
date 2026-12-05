@@ -45,7 +45,7 @@ DEFAULT_STYLE: dict = {
         "economy": "#2e9e6b",
         "society": "#d9874a",
         "world": "#3fa7c4",
-        "tech": "#7b5cd6",
+        "tech": "#9c81ee",
         "entertainment": "#d94a8c",
         "sports": "#3cb043",
         "life": "#e0b030",
