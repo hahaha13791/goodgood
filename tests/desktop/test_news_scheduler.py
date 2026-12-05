@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QAbstractAnimation, QObject, Signal
+from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QApplication, QPushButton
 
 from desktop import main_window
@@ -183,6 +184,113 @@ def test_initial_request_and_default_interval_after_empty_result(
     assert not run.frames.requests and run.window.overlayWindow.isHidden()
     assert timer.isSingleShot() and timer.isActive()
     assert timer.interval() == DEFAULT_SETTINGS.display_interval_minutes * _MINUTE_MS
+
+
+def test_request_now_starts_only_one_request_before_the_wait_ends(
+    runningSchedule: RunningSchedule,
+) -> None:
+    """대기 중에만 다음 조회를 앞당기고 조회·다운로드·표시 동안 추가 요청은 무시한다."""
+    run = runningSchedule
+    availability = QSignalSpy(run.schedule.requestAvailabilityChanged)
+    run.schedule.requestNow()
+    assert run.news.requests == 1
+
+    run.news.finish(None)
+    assert run.schedule.canRequestNow() and run.schedule._timer.isActive()
+    assert availability.count() == 1
+
+    run.schedule.requestNow()
+    run.schedule.requestNow()
+    run.schedule._timer.timeout.emit()
+    assert run.news.requests == 2 and run.news.isPending
+    assert not run.schedule.canRequestNow() and not run.schedule._timer.isActive()
+    assert availability.count() == 2
+
+    run.news.finish(run.article)
+    run.schedule.requestNow()
+    assert run.frames.isPending and run.frames.requests == [run.article.frames_url]
+    run.frames.finish(run.directory)
+    run.schedule.requestNow()
+    assert run.news.requests == 2 and run.window.overlayWindow.isVisible()
+    assert not run.schedule.canRequestNow()
+
+    run.window._presentation._timeline.setCurrentTime(PRESENTATION_DURATION_MS)
+    assert run.events.events == [EventIn(id=run.article.id, event="shown")]
+    assert run.schedule._timer.isActive() and run.schedule.canRequestNow()
+    assert availability.count() == 3
+
+
+@pytest.mark.parametrize(
+    ("restrict", "restore"),
+    (
+        pytest.param(
+            lambda run: run.saveOptions(isEnabled=False),
+            lambda run: run.saveOptions(),
+            id="display-off",
+        ),
+        pytest.param(
+            lambda run: run.window.pauseNewsDisplay(),
+            lambda run: run.window.resumeNewsDisplay(),
+            id="paused",
+        ),
+        pytest.param(
+            lambda run: run.window.setFullscreen(True),
+            lambda run: run.window.setFullscreen(False),
+            id="fullscreen",
+        ),
+        pytest.param(
+            lambda run: run.window.setForegroundState(
+                ForegroundState(executablePath=_BLOCKED_APP_PATH)
+            ),
+            lambda run: run.window.setForegroundState(
+                ForegroundState(executablePath=_ALLOWED_APP_PATH)
+            ),
+            id="blocked-app",
+        ),
+    ),
+)
+def test_request_now_preserves_wait_when_display_is_restricted(
+    appRuleSchedule: RunningSchedule,
+    restrict: Callable[[RunningSchedule], None],
+    restore: Callable[[RunningSchedule], None],
+) -> None:
+    """표시 제한 중 요청을 무시하고 제한이 풀리면 기존 대기를 이어간다."""
+    run = appRuleSchedule
+    run.news.finish(None)
+    assert run.schedule.canRequestNow()
+
+    restrict(run)
+    assert not run.schedule.canRequestNow()
+    run.schedule.requestNow()
+    assert run.news.requests == 1 and not run.schedule._timer.isActive()
+
+    restore(run)
+    assert run.news.requests == 1 and run.schedule._timer.isActive()
+    assert run.schedule.canRequestNow()
+    run.schedule.requestNow()
+    assert run.news.requests == 2
+
+
+def test_request_now_does_not_replace_a_separately_shown_overlay(
+    runningSchedule: RunningSchedule, overlayImagePath: Path
+) -> None:
+    """스케줄러가 대기 중이어도 다른 경로로 이미 표시한 오버레이를 바꾸지 않는다."""
+    run = runningSchedule
+    run.news.finish(None)
+    availability = QSignalSpy(run.schedule.requestAvailabilityChanged)
+    assert run.window.updateNewsImage(overlayImagePath)
+    run.window.showOverlay()
+    assert run.window.overlayWindow.isVisible() and not run.schedule.canRequestNow()
+    run.schedule.requestNow()
+    assert run.news.requests == 1 and run.schedule._timer.isActive()
+    assert availability.count() == 1
+
+    run.window.hideOverlay()
+    assert run.schedule.canRequestNow() and availability.count() == 2
+    run.schedule.stop()
+    assert not run.schedule.canRequestNow() and availability.count() == 3
+    run.schedule.requestNow()
+    assert run.news.requests == 1
 
 
 @pytest.mark.parametrize("intervalMin", (15, 60))

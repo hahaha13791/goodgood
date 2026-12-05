@@ -4,7 +4,7 @@ import logging
 from enum import Enum, auto
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QTimer, Slot
+from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
 from desktop.feed.api_client import NEWS_TIMEOUT_MS, ApiFailure, EventClient, NewsClient, NextResult
 from desktop.feed.frame_cache import FRAME_TIMEOUT_MS, FrameCache, FrameFailure
@@ -27,6 +27,8 @@ class _Phase(Enum):
 
 class NewsScheduler(QObject):
     """한 건씩 조회, 다운로드, 표시한 뒤 다음 조회를 예약한다."""
+
+    requestAvailabilityChanged = Signal()
 
     def __init__(
         self,
@@ -55,10 +57,12 @@ class NewsScheduler(QObject):
         self._cache.completed.connect(self._framesCompleted)
         self._events.completed.connect(self._eventCompleted)
         window.overlayControlsChanged.connect(self._syncControls)
+        window.overlayWindow.visibilityChanged.connect(self._syncRequestAvailability)
         window.newsDisplayEnded.connect(self._displayEnded)
         window.newsArticleOpened.connect(self._articleOpened)
 
         self._isRunning = False
+        self._isRequestNowAvailable = False
         self._phase = _Phase.WAITING
         self._pendingArticle: NextItem | None = None
         self._hasOpenedArticle = False
@@ -70,6 +74,16 @@ class NewsScheduler(QObject):
         if not self._isRunning:
             self._isRunning = True
             self._syncControls()
+
+    def canRequestNow(self) -> bool:
+        """대기 중이고 현재 표시를 바꾸지 않을 때 수동 조회를 허용한다."""
+        return self._canStartRequest() and not self._window.overlayWindow.isVisible()
+
+    @Slot()
+    def requestNow(self) -> None:
+        """다음 자동 조회를 기다리지 않고 기존 조회 흐름을 한 번 시작한다."""
+        if self.canRequestNow():
+            self._requestNext()
 
     @Slot()
     def stop(self) -> None:
@@ -83,6 +97,7 @@ class NewsScheduler(QObject):
             self._window.hideOverlay()
         self._cancelRequests()
         self._events.cancel()
+        self._syncRequestAvailability()
 
     @Slot()
     def _syncControls(self) -> None:
@@ -101,6 +116,7 @@ class NewsScheduler(QObject):
                 self._timer.stop()
             if self._phase in (_Phase.FETCHING, _Phase.PREPARING):
                 self._cancelRequests()
+            self._syncRequestAvailability()
             return
 
         if self._phase is _Phase.WAITING and not self._timer.isActive():
@@ -108,6 +124,17 @@ class NewsScheduler(QObject):
                 self._timer.start(self._remainingMs)
             else:
                 self._requestNext()
+        self._syncRequestAvailability()
+
+    @Slot()
+    def _syncRequestAvailability(self) -> None:
+        isAvailable = self.canRequestNow()
+        if isAvailable != self._isRequestNowAvailable:
+            self._isRequestNowAvailable = isAvailable
+            self.requestAvailabilityChanged.emit()
+
+    def _canStartRequest(self) -> bool:
+        return self._isRunning and self._phase is _Phase.WAITING and self._window.canRequestNews()
 
     def _cancelRequests(self) -> None:
         self._phase = _Phase.WAITING
@@ -117,16 +144,13 @@ class NewsScheduler(QObject):
 
     @Slot()
     def _requestNext(self) -> None:
-        if (
-            not self._isRunning
-            or self._phase is not _Phase.WAITING
-            or not self._window.canRequestNews()
-        ):
+        if not self._canStartRequest():
             return
         self._timer.stop()
         self._remainingMs = 0
         self._phase = _Phase.FETCHING
         self._client.fetchNext()
+        self._syncRequestAvailability()
 
     @Slot(object)
     def _nextCompleted(self, result: NextResult) -> None:
