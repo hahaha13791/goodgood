@@ -20,7 +20,7 @@ from PIL import Image
 
 from image_pipeline.config import ASSETS_DIR, loadPipelineConfig
 from image_pipeline.context import Deadline, StageContext, StageError
-from image_pipeline.processors import ai_image, cutout, fetch, placeholder
+from image_pipeline.processors import ai_image, cutout, edges, fetch, placeholder, svg
 from image_pipeline.record import DEBUG_DIR, FailReason, Record, Source, writeRecord
 from shared.config import FRAMES_DIR
 from shared.schemas import (
@@ -152,7 +152,7 @@ def _tryPath(source: Source, makeFrames, context: StageContext, record: Record):
 
 
 def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
-    """사진 → 배경 제거 → 선 → SVG → 스타일 → 프레임 → PNG. 지금은 배경 제거까지만 있다."""
+    """사진 → 배경 제거 → 선 → SVG → 스타일 → 프레임 → PNG. 지금은 SVG까지만 있다."""
     pipelineInput = context.pipelineInput
     if not pipelineInput.image_url:
         raise StageError("no_image", "image_url 없음")
@@ -171,7 +171,15 @@ def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
         # 실제 인물의 얼굴을 그대로 그리지 않도록 바깥 모양만 남긴다
         cleanImage = cutout.makeSilhouette(cleanImage)
         context.saveDebug("silhouette", cleanImage)
-    # TODO(#41): 선 그림부터 렌더링까지 단계를 여기에 연결한다.
+    workImage = edges.toWorkImage(cleanImage)
+    config = loadPipelineConfig()
+    outline = edges.simplifyLines(edges.findOutline(workImage), config["max_lines"])
+    # 안쪽 선 개수는 findLines가 덩어리마다 가장 긴 선을 먼저 남기는 순서로 자른다
+    lines = edges.simplifyLines(edges.findLines(edges.detectEdges(workImage), config["max_lines"]))
+    context.saveDebug("edges", edges.drawLines(workImage, outline, lines))
+    svgText = svg.contoursToSvg(outline, lines, workImage.width)
+    context.saveDebugText("line", svgText, ".svg")
+    # TODO(#41): SVG를 프레임 PNG로 렌더링하는 단계를 여기에 연결한다.
     raise StageError("internal", "사진 파이프라인 단계가 아직 없음")
 
 

@@ -6,6 +6,7 @@
 
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -59,18 +60,31 @@ class StageContext:
         if self.deadline.expired():
             raise StageError("timeout", "시간 예산을 넘김")
 
+    def saveDebugText(self, stepName: str, text: str, suffix: str) -> Path:
+        """글자로 된 중간 결과(SVG 등)를 순번을 붙여 저장한다. 예: 06_line.svg
+
+        saveDebug처럼 시간을 확인하고, 못 써도 단계는 계속 간다.
+        """
+        return self._saveDebugFile(
+            f"{stepName}{suffix}", lambda path: path.write_text(text, encoding="utf-8")
+        )
+
     def saveDebug(self, stepName: str, image: Image.Image) -> Path:
         """중간 이미지를 순번을 붙여 저장한다. 예: 01_input.png
 
         단계가 끝날 때마다 부르므로 여기서 시간도 확인한다. 시간이 넘은 뒤에는 저장하지 않는다.
         """
+        return self._saveDebugFile(f"{stepName}.png", image.save)
+
+    def _saveDebugFile(self, fileName: str, writeFile: Callable[[Path], object]) -> Path:
+        """시간을 확인하고 순번을 붙인 경로(예: 01_input.png)를 만들어 writeFile로 쓴다."""
         self.checkTime()
         self.stepCount += 1
-        imagePath = self.debugDir / f"{self.stepCount:02d}_{stepName}.png"
+        filePath = self.debugDir / f"{self.stepCount:02d}_{fileName}"
         try:
             self.debugDir.mkdir(parents=True, exist_ok=True)
-            image.save(imagePath)
+            writeFile(filePath)
         except OSError:
-            # 주의: 중간 이미지는 확인용이다. 못 써도 그림 만드는 단계는 계속 간다.
-            logger.warning("중간 이미지 저장 실패: %s", imagePath, exc_info=True)
-        return imagePath
+            # 주의: 중간 결과는 확인용이다. 못 써도 그림 만드는 단계는 계속 간다.
+            logger.warning("중간 결과 저장 실패: %s", filePath, exc_info=True)
+        return filePath

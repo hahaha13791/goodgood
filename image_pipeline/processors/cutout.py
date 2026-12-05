@@ -19,6 +19,8 @@ logger = logging.getLogger(__name__)
 _sessionLock = threading.Lock()
 _session = None
 _hasLoggedMissingModel = False
+# 메운 구멍을 둘레 색으로 칠할 때 둘레를 보는 거리
+HOLE_INPAINT_RADIUS_PX = 3
 
 # 다듬기로 떼어 낸 부분 중 넓이가 다듬는 틀(원) 넓이의 이 배수 이하이고 몸통 한 곳에만 붙은 것을
 # 잔털로 보고 버린다. 그보다 크면 가는 팔처럼 길게 뻗은 부위라서 지킨다.
@@ -122,7 +124,8 @@ def cleanCutout(cutImage: Image.Image) -> Image.Image:
     # TODO(#45): 막대그래프처럼 떨어진 조각이 여러 개인 대상은 한 조각만 남는다. 품질 검사에서 다룬다.
     alphaSums = np.bincount(labels.ravel(), weights=alpha.ravel(), minlength=count)
     largest = 1 + int(np.argmax(alphaSums[1:]))
-    mask = _fillSmallHoles((labels == largest).astype(np.uint8), config["max_hole_fill_ratio"])
+    largestMask = labels == largest
+    mask = _fillSmallHoles(largestMask.astype(np.uint8), config["max_hole_fill_ratio"])
 
     areaRatio = float(mask.mean())
     if areaRatio < config["min_cutout_ratio"]:
@@ -135,6 +138,16 @@ def cleanCutout(cutImage: Image.Image) -> Image.Image:
         raise StageError("cutout_too_small", f"대상이 너무 작음: {width}x{height}px")
 
     cleaned = pixels.copy()
+    filledHoles = (mask == 1) & ~largestMask
+    if filledHoles.any():
+        # 주의: 메운 구멍 안의 색은 구멍 너머 사진 배경이다(예: 컵 손잡이 너머 줄무늬).
+        # 그대로 두면 선 찾기 단계가 배경 무늬를 대상의 선으로 그린다. 둘레 대상 색으로 칠한다.
+        cleaned[..., :3] = cv2.inpaint(
+            np.ascontiguousarray(pixels[..., :3]),
+            filledHoles.astype(np.uint8),
+            HOLE_INPAINT_RADIUS_PX,
+            cv2.INPAINT_TELEA,
+        )
     cleaned[..., 3] = mask * 255
     marginPx = round(max(width, height) * config["cutout_margin_ratio"])
     sidePx = max(width, height) + 2 * marginPx

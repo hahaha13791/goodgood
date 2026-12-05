@@ -293,3 +293,4 @@ def test_debug_image_write_failure_does_not_stop_photo_path(tmp_path, monkeypatc
 
     assert countFrames(tmp_path / "frames", meta) == 6
     assert readRecord(tmp_path / "debug", meta)["source"] == "photo"
+    assert not list((tmp_path / "debug").rglob("*_input.png"))  # 저장이 정말 실패했음
