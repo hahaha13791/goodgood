@@ -425,7 +425,7 @@ def test_real_samples_stay_light(realRembg):
     maxLines = edges.loadPipelineConfig()["max_lines"]
 
     outline = edges.simplifyLines(edges.findOutline(workImage))
-    lines = edges.simplifyLines(edges.findLines(edges.detectEdges(workImage)), maxLines)
+    lines = edges.simplifyLines(edges.findLines(edges.detectEdges(workImage), maxLines))
 
     assert len(lines) <= maxLines
     assert sum(len(points) for points in outline + lines) < 1000  # 줄이기 전에는 4천 개 넘음

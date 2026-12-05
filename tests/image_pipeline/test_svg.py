@@ -50,7 +50,7 @@ def svgFromClean(cleanImage: Image.Image) -> str:
     workImage = edges.toWorkImage(cleanImage)
     outline = edges.simplifyLines(edges.findOutline(workImage))
     lines = edges.simplifyLines(
-        edges.findLines(edges.detectEdges(workImage)), edges.loadPipelineConfig()["max_lines"]
+        edges.findLines(edges.detectEdges(workImage), edges.loadPipelineConfig()["max_lines"])
     )
     return svg.contoursToSvg(outline, lines, workImage.width)
 
