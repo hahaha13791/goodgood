@@ -29,6 +29,9 @@ DEBUG_LINE_COLOR = (40, 90, 200)
 DEBUG_THICKNESS_PX = 1
 # cv2.drawContours에 넘기면 목록의 윤곽선을 모두 그리는 값
 ALL_CONTOURS = -1
+# 선 나누기에서 이미 고른 윤곽선과 이 거리(px) 안에 있는 점은 같은 선으로 보는데, 그 최소값
+# (1px 선의 안쪽·바깥쪽 테두리는 계단 모양 때문에 1px까지 어긋난다)
+MIN_SAME_LINE_PX = 1
 
 
 def toWorkImage(cleanImage: Image.Image) -> Image.Image:
@@ -111,28 +114,85 @@ def _autoThresholds(gray: np.ndarray, inside: np.ndarray) -> tuple[int, int]:
     return lowerThreshold, upperThreshold
 
 
-def findLines(edgeImage: np.ndarray) -> list[np.ndarray]:
+def findLines(edgeImage: np.ndarray, maxCount: int | None = None) -> list[np.ndarray]:
     """안쪽 선 그림을 이어진 선 하나하나로 나누고, 짧은 선(잡티)은 버린다.
 
     선 하나는 그 선을 둘러싼 윤곽선(점 목록)이다. 길이는 선을 이루는 픽셀 수로 잰다
     (선 두께가 1px이라 픽셀 수가 곧 길이). min_contour_length_px보다 짧으면 버린다.
+    원 안의 지름처럼 닫힌 선 안쪽에 이어진 선은 그 선을 더하는 안쪽 윤곽선으로 따로 담는다
+    (_pickNewContours). 그래서 이어진 덩어리 하나가 선 여러 개가 될 수 있고, 하나하나를 선 1개로 센다.
+    maxCount가 있으면 그 개수까지만 돌려준다. 덩어리마다 가장 긴 윤곽선을 먼저(긴 순서) 담고,
+    남은 자리를 안쪽 윤곽선(긴 순서)으로 채운다.
+    주의: 길이 순서로만 자르면 칸이 많은 격자의 칸 윤곽들이 자리를 다 차지해서, 따로 떨어진 짧은
+    선이 하나도 남지 않는다.
     바깥 윤곽선(findOutline)은 따로 다루므로 여기서 지워지지 않는다.
     """
-    minLengthPx = loadPipelineConfig()["min_contour_length_px"]
+    config = loadPipelineConfig()
+    minLengthPx = config["min_contour_length_px"]
+    # 틈 잇기(반지름 edge_close_px)는 그 두 배 너비의 틈까지 메워 엣지 두 줄을 한 띠로 합친다.
+    # 사진 속 가는 검은 선은 양쪽에 엣지가 두 줄 생겨 이렇게 띠가 되고, 띠의 안팎 윤곽은
+    # 최대 (2 × edge_close_px + 1)px 떨어진다. 이 안이면 같은 선으로 본다.
+    sameLinePx = max(MIN_SAME_LINE_PX, 2 * config["edge_close_px"] + 1)
     count, labels, stats, _ = cv2.connectedComponentsWithStats(
         (edgeImage > 0).astype(np.uint8), connectivity=8
     )
-    lines: list[np.ndarray] = []
+    mainLines: list[np.ndarray] = []
+    innerLines: list[np.ndarray] = []
     for label in range(1, count):
         left, top, width, height, lengthPx = stats[label]
         if lengthPx < minLengthPx:
             continue
         piece = (labels[top : top + height, left : left + width] == label).astype(np.uint8)
-        contours, _ = cv2.findContours(
-            piece, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE, offset=(int(left), int(top))
-        )
-        lines.extend(contours)
-    return lines
+        offset = np.array([left, top], np.int32)
+        picked = [contour + offset for contour in _pickNewContours(piece, minLengthPx, sameLinePx)]
+        mainLines.append(picked[0])
+        innerLines.extend(picked[1:])
+    mainLines.sort(key=_contourLength, reverse=True)
+    innerLines.sort(key=_contourLength, reverse=True)
+    lines = mainLines + innerLines
+    return lines if maxCount is None else lines[:maxCount]
+
+
+def _contourLength(contour: np.ndarray) -> float:
+    """닫힌 윤곽선의 둘레 길이(px)."""
+    return cv2.arcLength(contour, True)
+
+
+def _pickNewContours(piece: np.ndarray, minNewPx: int, sameLinePx: int) -> list[np.ndarray]:
+    """이어진 선 덩어리 하나의 윤곽선 가운데 새 선을 더하는 것만 고른다. 첫 번째가 가장 길다.
+
+    주의: 바깥 테두리만 보면(RETR_EXTERNAL) 원 안의 지름, 격자의 칸막이처럼 바깥 선에 이어진
+    안쪽 선이 빠진다. 구멍 테두리까지 모두 쓰면(RETR_LIST) 그냥 닫힌 선도 안팎 두 겹이 되어
+    선 개수가 두 배가 된다. 그래서 긴 것부터 보면서, 이미 고른 윤곽선에서 sameLinePx보다 먼 점이
+    minNewPx개 이상인 윤곽선만 남긴다. 가장 긴 윤곽선은 늘 남는다.
+    """
+    contours, _ = cv2.findContours(piece, cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)
+    ordered = sorted(contours, key=_contourLength, reverse=True)
+    nearChosen = np.zeros(piece.shape, bool)
+    chosen: list[np.ndarray] = []
+    for contour in ordered:
+        points = contour.reshape(-1, 2)
+        newCount = np.count_nonzero(~nearChosen[points[:, 1], points[:, 0]])
+        if chosen and newCount < minNewPx:
+            continue
+        chosen.append(contour)
+        _markNear(nearChosen, points, sameLinePx)
+    return chosen
+
+
+def _markNear(nearMask: np.ndarray, points: np.ndarray, distancePx: int) -> None:
+    """점마다 distancePx 거리 안(정사각형)을 nearMask에 표시한다.
+
+    그림 전체가 아니라 점들을 둘러싼 네모 안에서만 굵혀서, 작은 구멍 윤곽이 많아도 빠르다.
+    """
+    height, width = nearMask.shape
+    left, top = np.maximum(points.min(axis=0) - distancePx, 0)
+    right, bottom = np.minimum(points.max(axis=0) + distancePx + 1, (width, height))
+    region = np.zeros((bottom - top, right - left), np.uint8)
+    region[points[:, 1] - top, points[:, 0] - left] = 1
+    kernelSize = 2 * distancePx + 1
+    near = cv2.dilate(region, np.ones((kernelSize, kernelSize), np.uint8))
+    nearMask[top:bottom, left:right] |= near > 0
 
 
 def drawLines(

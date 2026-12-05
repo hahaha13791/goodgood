@@ -6,8 +6,9 @@ import pytest
 from PIL import Image, ImageDraw
 
 from image_pipeline import generate
-from image_pipeline.processors import cutout, edges, fetch
-from shared.schemas import PipelineInput
+from image_pipeline.config import loadStyle
+from image_pipeline.processors import cutout, edges, fetch, svg
+from shared.schemas import FRAME_SIZE_PX, PipelineInput
 
 WORK_PX = edges.loadPipelineConfig()["line_work_px"]
 SNOWMAN_INPUT = PipelineInput(
@@ -247,6 +248,110 @@ def test_outline_is_not_filtered_by_line_length(monkeypatch):
 
 def test_find_lines_on_empty_image():
     assert edges.findLines(np.zeros((WORK_PX, WORK_PX), np.uint8)) == []
+
+
+def drawnPixels(lines: list[np.ndarray], tolerancePx: int = 0) -> np.ndarray:
+    """선(닫힌 윤곽선) 목록을 1px로 그린 그림. tolerancePx만큼 굵혀서 그 근처가 그려졌는지 본다."""
+    canvas = np.zeros((WORK_PX, WORK_PX), np.uint8)
+    for line in lines:
+        points = np.round(np.asarray(line).reshape(-1, 1, 2)).astype(np.int32)
+        cv2.polylines(canvas, [points], True, 255, 1)
+    if tolerancePx:
+        size = 2 * tolerancePx + 1
+        canvas = cv2.dilate(canvas, np.ones((size, size), np.uint8))
+    return canvas > 0
+
+
+def innerLineHalfWidthPx() -> int:
+    """SVG 안쪽 선 굵기의 절반(작업 크기 px). 이 거리 안이면 선이 그려진 것으로 본다."""
+    outlineWidthPx = loadStyle()["line_width_px"] * WORK_PX / FRAME_SIZE_PX
+    return round(outlineWidthPx * svg.INNER_LINE_WIDTH_RATIO / 2)
+
+
+def test_find_lines_keeps_line_joined_inside_closed_curve():
+    """닫힌 선 안쪽에 이어진 선(원 안의 지름)도 남긴다. 바깥 테두리만 보면 지름이 빠진다."""
+    edgeImage = np.zeros((WORK_PX, WORK_PX), np.uint8)
+    cv2.circle(edgeImage, (256, 256), 100, 255, 1)
+    edgeImage[256, 156:357] = 255  # 원 양쪽 끝에 이어진 지름
+
+    lines = edges.findLines(edgeImage)
+
+    assert drawnPixels(lines)[256, 170:343].all()  # 지름이 그려짐
+    assert len(lines) == 2  # 원, 그리고 지름을 더하는 안쪽 윤곽 하나 (반원 둘 중 하나만)
+
+
+def subjectWithPattern(drawPattern) -> Image.Image:
+    """정리 단계 결과처럼: 투명한 바탕 가운데 회색 정사각형 대상 안에 무늬를 그린다."""
+    image = Image.new("RGBA", (400, 400), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((20, 20, 380, 380), fill=(200, 200, 200, 255))
+    drawPattern(draw)
+    return image
+
+
+def drawHalfToneCircle(draw: ImageDraw.ImageDraw) -> None:
+    """위아래 색이 다른 원: 원 테두리 선에 가로 지름 선이 이어진다."""
+    draw.pieslice((100, 100, 300, 300), 180, 360, fill=(60, 60, 60, 255))
+    draw.pieslice((100, 100, 300, 300), 0, 180, fill=(130, 130, 130, 255))
+
+
+def drawThinGrid(draw: ImageDraw.ImageDraw) -> None:
+    """칸막이 선이 서로 만나는 얇은 격자 (창문 같은 무늬)."""
+    for step in range(80, 330, 50):
+        draw.line((step, 80, step, 320), fill=(60, 60, 60, 255), width=1)
+        draw.line((80, step, 320, step), fill=(60, 60, 60, 255), width=1)
+
+
+def drawChecker(draw: ImageDraw.ImageDraw) -> None:
+    """2×2 체크: 네모 테두리 선 안에 십자 선이 이어진다."""
+    for left, top, gray in [(100, 100, 60), (200, 200, 60), (200, 100, 150), (100, 200, 150)]:
+        draw.rectangle((left, top, left + 100, top + 100), fill=(gray, gray, gray, 255))
+
+
+@pytest.mark.parametrize(
+    "drawPattern",
+    [drawHalfToneCircle, drawThinGrid, drawChecker],
+    ids=["circle-with-diameter", "thin-grid", "checker"],
+)
+def test_joined_inner_lines_end_up_in_lines(drawPattern):
+    """선끼리 이어진 무늬도 찾은 안쪽 선이 거의 다 SVG에 들어갈 선으로 남는다."""
+    _, edgeImage = edgesOf(subjectWithPattern(drawPattern))
+    maxLines = edges.loadPipelineConfig()["max_lines"]
+
+    lines = edges.simplifyLines(edges.findLines(edgeImage, maxLines))
+
+    found = edgeImage > 0
+    assert drawnPixels(lines, innerLineHalfWidthPx())[found].mean() > 0.95
+
+
+@pytest.mark.parametrize("widthPx", [1, 2, 3])
+def test_thin_dark_ring_in_photo_stays_one_line(widthPx):
+    """사진 속 가는 검은 원은 양쪽에 엣지가 두 줄 생겨 띠가 되지만, 선은 하나로 센다."""
+
+    def drawRing(draw: ImageDraw.ImageDraw) -> None:
+        draw.ellipse((100, 100, 300, 300), outline=(20, 20, 20, 255), width=widthPx)
+
+    _, edgeImage = edgesOf(subjectWithPattern(drawRing))
+
+    assert len(edges.findLines(edgeImage)) == 1
+
+
+def test_line_limit_keeps_separate_lines_before_grid_cells():
+    """칸이 많은 격자가 개수 제한을 다 채워도, 따로 떨어진 짧은 선은 남는다."""
+    edgeImage = np.zeros((WORK_PX, WORK_PX), np.uint8)
+    for step in range(20, 321, 30):  # 10×10칸 격자 (칸 윤곽이 길어 짧은 선보다 앞에 섬)
+        edgeImage[20:321, step] = 255
+        edgeImage[step, 20:321] = 255
+    stickRows = range(380, 500, 20)
+    for row in stickRows:
+        edgeImage[row, 100:130] = 255  # 격자와 떨어진 30px 선 6개
+    maxCount = 10
+
+    lines = edges.findLines(edgeImage, maxCount)
+
+    assert len(lines) == maxCount
+    sticks = [line for line in lines if line[:, 0, 1].min() >= min(stickRows) - 1]
+    assert len(sticks) == len(stickRows)
 
 
 # ── 점 줄이기와 모서리 다듬기 (simplifyLines)

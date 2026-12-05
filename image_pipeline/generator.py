@@ -174,7 +174,8 @@ def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
     workImage = edges.toWorkImage(cleanImage)
     config = loadPipelineConfig()
     outline = edges.simplifyLines(edges.findOutline(workImage), config["max_lines"])
-    lines = edges.simplifyLines(edges.findLines(edges.detectEdges(workImage)), config["max_lines"])
+    # 안쪽 선 개수는 findLines가 덩어리마다 가장 긴 선을 먼저 남기는 순서로 자른다
+    lines = edges.simplifyLines(edges.findLines(edges.detectEdges(workImage), config["max_lines"]))
     context.saveDebug("edges", edges.drawLines(workImage, outline, lines))
     svgText = svg.contoursToSvg(outline, lines, workImage.width)
     context.saveDebugText("line", svgText, ".svg")
