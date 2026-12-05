@@ -8,6 +8,7 @@ style.json을 못 읽을 때를 위해 같은 값을 DEFAULT_STYLE에도 둡니�
 import copy
 import json
 import logging
+import math
 import re
 from functools import cache
 from pathlib import Path
@@ -27,6 +28,8 @@ COLOR_PATTERN = re.compile(r"#[0-9a-fA-F]{6}")
 MAX_STYLE_PX = FRAME_SIZE_PX // 8
 STYLE_PX_KEYS = ("line_width_px", "border_width_px", "padding_px")
 STYLE_COLOR_KEYS = ("line_color", "border_color", "silhouette_color")
+# 안티앨리어싱과 크기 바꾸기로 그림 가장자리가 대상 밖으로 더 번지는 몫(프레임 px)
+EDGE_BLEED_PX = 2
 
 # style.json을 못 읽거나 값 하나가 틀렸을 때 그 자리에 쓰는 값.
 # 주의: style.json과 같은 값으로 둔다. 한쪽만 고치면 test_default_style_matches_repo_file이 알려 준다.
@@ -69,7 +72,35 @@ def readStyle(stylePath: Path) -> dict:
 
     파일이 없거나 깨졌으면 전부, 값 하나가 없거나 틀렸으면 그 값만 DEFAULT_STYLE을 쓰고 경고 로그를 남긴다.
     팀이 카테고리 색을 직접 고치는 파일이라 이렇게 둔다.
+    흰 테두리가 사진 그림의 여백보다 굵으면 프레임 밖으로 잘리므로 maxBorderPx로 줄이고 경고 로그를 남긴다.
     """
+    style = _readStyleFile(stylePath)
+    limitPx = maxBorderPx(style["line_width_px"])
+    if style["border_width_px"] > limitPx:
+        logger.warning(
+            "border_width_px(%d)가 사진 그림의 여백보다 굵어 프레임 밖으로 잘리므로 %d로 줄여 씀",
+            style["border_width_px"],
+            limitPx,
+        )
+        style["border_width_px"] = limitPx
+    return style
+
+
+def maxBorderPx(lineWidthPx: int) -> int:
+    """사진 그림의 흰 테두리가 프레임 밖으로 잘리지 않는 가장 굵은 값(프레임 px).
+
+    cleanCutout은 대상의 긴 변 × cutout_margin_ratio만큼 사방에 여백을 둔다. 프레임에서는
+    프레임 × 비율 ÷ (1 + 2 × 비율)(지금 약 21.3px)이고, 바깥 선 절반 + 흰 테두리 + 번지는 몫이
+    이보다 좁아야 한다. 지금 선 굵기 6px이면 16px까지다.
+    """
+    ratio = loadPipelineConfig()["cutout_margin_ratio"]
+    marginPx = FRAME_SIZE_PX * ratio / (1 + 2 * ratio)
+    # 여백보다 "좁아야" 하므로, 딱 맞는 정수일 때도 1을 뺀다
+    return max(0, math.ceil(marginPx - lineWidthPx / 2 - EDGE_BLEED_PX) - 1)
+
+
+def _readStyleFile(stylePath: Path) -> dict:
+    """style.json의 값을 하나씩 확인해 틀린 값만 DEFAULT_STYLE로 채운다."""
     style = copy.deepcopy(DEFAULT_STYLE)
     try:
         # 메모장·PowerShell 5.1이 앞에 붙이는 BOM이 있어도 읽는다

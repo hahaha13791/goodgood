@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 from PIL import Image, ImageColor
 
-from image_pipeline import generate
-from image_pipeline.config import loadPipelineConfig, loadStyle
+from image_pipeline import config, generate
+from image_pipeline.config import EDGE_BLEED_PX, MAX_STYLE_PX, loadPipelineConfig, loadStyle
 from image_pipeline.processors import render, svg
 from image_pipeline.styles import apply_style
 from shared.schemas import CATEGORIES, FRAME_COUNT, FRAME_SIZE_PX, PipelineInput
@@ -17,8 +17,6 @@ from shared.schemas import CATEGORIES, FRAME_COUNT, FRAME_SIZE_PX, PipelineInput
 WORK_PX = loadPipelineConfig()["line_work_px"]
 # 작업 크기의 20%~80%를 차지하는 정사각형. 프레임에서는 왼쪽 변이 x = 프레임의 20% 자리에 있다
 SQUARE_LOW_PX = FRAME_SIZE_PX * 0.2
-# 안티앨리어싱과 크기 바꾸기로 그림 가장자리가 대상 밖으로 더 번지는 몫(프레임 px)
-EDGE_BLEED_PX = 2
 SNOWMAN_INPUT = PipelineInput(
     id="06a87cd6e52b2d42", category="life", image_url="shared/mock/photos/snowman.jpg"
 )
@@ -110,16 +108,28 @@ def test_not_line_drawing_svg_raises_value_error(badSvg):
         apply_style.applyStyle(badSvg, "life")
 
 
-def test_border_fits_in_cutout_margin():
+@pytest.mark.parametrize("lineWidthPx", range(MAX_STYLE_PX + 1))
+def test_max_border_is_widest_that_fits_in_cutout_margin(lineWidthPx):
     # cleanCutout은 대상의 긴 변 × cutout_margin_ratio만큼 사방에 여백을 둔다. 프레임에서는
     # 프레임 × 비율 ÷ (1 + 2 × 비율). 선 절반 + 흰 테두리가 이보다 넓으면 프레임 밖으로 잘린다.
-    # 번지는 몫(EDGE_BLEED_PX)까지 더해야 한다. 지금 여백에서 흰 테두리 18px은 이 계산 없이는 통과하지만
+    # 번지는 몫(EDGE_BLEED_PX)까지 더해야 한다. 흰 테두리 18px은 이 몫 없이는 들어가지만
     # 진짜 목업 사진에서 프레임 끝이 잘렸다.
     ratio = loadPipelineConfig()["cutout_margin_ratio"]
     marginPx = FRAME_SIZE_PX * ratio / (1 + 2 * ratio)
-    style = loadStyle()
 
-    assert style["line_width_px"] / 2 + style["border_width_px"] + EDGE_BLEED_PX < marginPx
+    def fits(borderPx: int) -> bool:
+        return lineWidthPx / 2 + borderPx + EDGE_BLEED_PX < marginPx
+
+    limitPx = config.maxBorderPx(lineWidthPx)
+    assert fits(limitPx) or limitPx == 0
+    assert not fits(limitPx + 1)  # 들어가는 것 중 가장 굵은 값
+
+
+def test_max_border_is_zero_without_margin(monkeypatch):
+    noMarginConfig = {**loadPipelineConfig(), "cutout_margin_ratio": 0}
+    monkeypatch.setattr(config, "loadPipelineConfig", lambda: noMarginConfig)
+
+    assert config.maxBorderPx(loadStyle()["line_width_px"]) == 0
 
 
 # ── generate()에 연결

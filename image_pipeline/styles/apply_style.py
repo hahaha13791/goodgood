@@ -18,7 +18,8 @@ def applyStyle(svgText: str, category: str) -> str:
 
     흰 테두리는 바깥 윤곽과 같은 경로를 흰색으로 더 굵게 그린 것이다. 바깥 윤곽 뒤에 깔아서 짙은 바깥 선
     밖으로 border_width_px만큼 보인다. 흰 테두리가 프레임 밖으로 잘리지 않을 만큼 대상 둘레에 여백이
-    있어야 한다(cutout.cleanCutout의 cutout_margin_ratio).
+    있어야 한다(cutout.cleanCutout의 cutout_margin_ratio). 그래서 굵기는 config.readStyle이
+    config.maxBorderPx 안으로 줄여 둔다.
     """
     try:
         root = ElementTree.fromstring(svgText)

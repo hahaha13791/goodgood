@@ -7,7 +7,13 @@ from pathlib import Path
 import pytest
 
 from image_pipeline import config
-from image_pipeline.config import DEFAULT_STYLE, MAX_STYLE_PX, STYLE_PATH, readStyle
+from image_pipeline.config import (
+    DEFAULT_STYLE,
+    MAX_STYLE_PX,
+    STYLE_PATH,
+    maxBorderPx,
+    readStyle,
+)
 from shared.schemas import CATEGORIES
 
 
@@ -104,24 +110,47 @@ def test_only_wrong_values_fall_back(tmp_path, caplog):
     ("widthPx", "isUsed"), [(0, True), (MAX_STYLE_PX, True), (-1, False), (MAX_STYLE_PX + 1, False)]
 )
 def test_px_value_range(tmp_path, widthPx, isUsed):
-    style = readStyle(writeStyle(tmp_path, {"border_width_px": widthPx}))
+    # 흰 테두리는 여백 때문에 더 줄 수 있어서(아래 테스트) 같은 범위를 쓰는 padding_px로 본다
+    style = readStyle(writeStyle(tmp_path, {"padding_px": widthPx}))
 
-    expected = widthPx if isUsed else DEFAULT_STYLE["border_width_px"]
-    assert style["border_width_px"] == expected
+    expected = widthPx if isUsed else DEFAULT_STYLE["padding_px"]
+    assert style["padding_px"] == expected
+
+
+def test_border_too_thick_for_margin_is_reduced(tmp_path, caplog):
+    # PR 리뷰에서 재현: 24px은 0~32 범위라 그대로 받았고, 진짜 목업 사진(탑, 축구공)에서
+    # 흰 테두리가 프레임 밖으로 잘렸다
+    limitPx = maxBorderPx(DEFAULT_STYLE["line_width_px"])
+
+    with caplog.at_level(logging.WARNING):
+        style = readStyle(writeStyle(tmp_path, {**DEFAULT_STYLE, "border_width_px": 24}))
+
+    assert limitPx < 24
+    assert style["border_width_px"] == limitPx
+    assert "border_width_px" in caplog.text
+
+
+def test_border_at_limit_is_used_as_written(tmp_path, caplog):
+    limitPx = maxBorderPx(DEFAULT_STYLE["line_width_px"])
+
+    with caplog.at_level(logging.WARNING):
+        style = readStyle(writeStyle(tmp_path, {**DEFAULT_STYLE, "border_width_px": limitPx}))
+
+    assert style["border_width_px"] == limitPx
+    assert not caplog.records
+
+
+def test_thicker_line_leaves_less_room_for_border(tmp_path):
+    style = readStyle(writeStyle(tmp_path, {**DEFAULT_STYLE, "line_width_px": MAX_STYLE_PX}))
+
+    assert style["border_width_px"] == maxBorderPx(MAX_STYLE_PX)
+    assert style["border_width_px"] < DEFAULT_STYLE["border_width_px"]
 
 
 def test_category_colors_not_object_uses_default_colors(tmp_path):
     style = readStyle(writeStyle(tmp_path, {"category_colors": ["#ff0000"]}))
 
     assert style["category_colors"] == DEFAULT_STYLE["category_colors"]
-
-
-@pytest.fixture
-def freshLoadStyle():
-    """loadStyle이 다시 파일을 읽게 한다. 끝나면 다른 테스트를 위해 한 번 더 비운다."""
-    config.loadStyle.cache_clear()
-    yield config.loadStyle
-    config.loadStyle.cache_clear()
 
 
 def test_load_style_uses_defaults_when_file_is_broken(tmp_path, monkeypatch, freshLoadStyle):
