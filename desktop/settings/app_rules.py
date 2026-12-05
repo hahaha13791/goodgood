@@ -18,6 +18,7 @@ from desktop.settings.settings_store import AppSettings, normalizeExecutablePath
 from desktop.system.do_not_disturb import runningApps
 
 _ACTIONS = (("표시", "show"), ("숨김", "hide"))
+_APPS_ROW_SPACING = 8
 
 
 class AppRulesEditor(QGroupBox):
@@ -48,7 +49,7 @@ class AppRulesEditor(QGroupBox):
         refreshButton.setAutoDefault(False)
         refreshButton.clicked.connect(self._refreshApps)
         appsRow = QHBoxLayout()
-        appsRow.setSpacing(8)
+        appsRow.setSpacing(_APPS_ROW_SPACING)
         appsRow.addWidget(self._apps, 1)
         appsRow.addWidget(refreshButton)
         appsLabel = QLabel("앱 선택", self)

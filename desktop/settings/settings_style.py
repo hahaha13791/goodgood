@@ -27,10 +27,10 @@ QCheckBox::indicator {
     height: 18px;
 }
 QCheckBox::indicator:checked {
-    image: url("__ASSET_DIR__/toggle_on.svg");
+    image: url("__ASSET_DIR__/toggle-on.svg");
 }
 QCheckBox::indicator:unchecked {
-    image: url("__ASSET_DIR__/toggle_off.svg");
+    image: url("__ASSET_DIR__/toggle-off.svg");
 }
 QScrollArea#settingsScroll {
     background: transparent;
@@ -69,7 +69,7 @@ QComboBox::drop-down {
     border: none;
 }
 QComboBox::down-arrow {
-    image: url("__ASSET_DIR__/chevron_down.svg");
+    image: url("__ASSET_DIR__/chevron-down.svg");
     width: 11px;
     height: 7px;
 }

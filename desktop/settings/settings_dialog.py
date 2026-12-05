@@ -27,6 +27,15 @@ _DIALOG_WIDTH = 520
 _DIALOG_MIN_WIDTH = 470
 _DIALOG_MARGINS = (20, 16, 20, 16)
 _DIALOG_SPACING = 12
+_CONTENT_MARGINS = (0, 0, 0, 0)
+_SECTION_MARGINS = (16, 24, 16, 14)
+_SECTION_COLUMN_SPACING = 16
+_SECTION_ROW_SPACING = 7
+_FOOTER_MARGINS = (0, 10, 0, 0)
+_FOOTER_SPACING = 8
+_FOCUSED_INPUT_MARGINS = (0, 6)
+# 첫 표시 때 본문 크기 힌트가 커질 수 있어 기본 창이 스크롤되지 않도록 여유를 둔다.
+_INITIAL_HEIGHT_BUFFER = 12
 _SCREEN_GAP = 48
 
 
@@ -98,14 +107,14 @@ class SettingsDialog(QDialog):
         self._appRules = AppRulesEditor(appSettings, content)
         serverStatus = SettingsStatus(serverUrl, content)
         contentLayout = QVBoxLayout(content)
-        contentLayout.setContentsMargins(0, 0, 0, 0)
+        contentLayout.setContentsMargins(*_CONTENT_MARGINS)
         contentLayout.setSpacing(_DIALOG_SPACING)
         for section in (displayGroup, self._appRules, serverStatus):
             section.setObjectName("settingsSection")
             sectionForm = section.layout()
-            sectionForm.setContentsMargins(16, 24, 16, 14)
-            sectionForm.setHorizontalSpacing(16)
-            sectionForm.setVerticalSpacing(7)
+            sectionForm.setContentsMargins(*_SECTION_MARGINS)
+            sectionForm.setHorizontalSpacing(_SECTION_COLUMN_SPACING)
+            sectionForm.setVerticalSpacing(_SECTION_ROW_SPACING)
             sectionForm.setLabelAlignment(
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
             )
@@ -140,8 +149,8 @@ class SettingsDialog(QDialog):
         cancelButton = buttons.button(QDialogButtonBox.StandardButton.Cancel)
         cancelButton.setText("취소")
         footerLayout = QVBoxLayout(footer)
-        footerLayout.setContentsMargins(0, 10, 0, 0)
-        footerLayout.setSpacing(8)
+        footerLayout.setContentsMargins(*_FOOTER_MARGINS)
+        footerLayout.setSpacing(_FOOTER_SPACING)
         footerLayout.addWidget(self._saveError)
         footerLayout.addWidget(buttons)
         buttons.accepted.connect(self._requestSave)
@@ -163,7 +172,7 @@ class SettingsDialog(QDialog):
         outerHeight = title.sizeHint().height() + footer.sizeHint().height()
         margins = layout.contentsMargins()
         preferredHeight = contentHeight + outerHeight + margins.top() + margins.bottom()
-        preferredHeight += 3 * layout.spacing()
+        preferredHeight += (layout.count() - 1) * layout.spacing() + _INITIAL_HEIGHT_BUFFER
         self.resize(
             min(_DIALOG_WIDTH, availableWidth),
             min(preferredHeight, available.height() - _SCREEN_GAP),
@@ -180,7 +189,7 @@ class SettingsDialog(QDialog):
     def _revealFocusedInput(self) -> None:
         focused = self.focusWidget()
         if focused is not None and self._scroll.widget().isAncestorOf(focused):
-            self._scroll.ensureWidgetVisible(focused, 0, 6)
+            self._scroll.ensureWidgetVisible(focused, *_FOCUSED_INPUT_MARGINS)
 
     def showSaveError(self) -> None:
         """저장 오류를 팝업 안에 표시하고 다시 저장할 수 있도록 한다."""
