@@ -24,7 +24,7 @@ from shared.schemas import FRAME_COUNT, FRAME_SIZE_PX, PipelineInput
 OUTSIDE_MARGIN_PX = loadStyle()["line_width_px"] // 2 + loadStyle()["border_width_px"] + 2
 # 대상 안에서 면·선으로 덮여야 하는 비율. 가장자리 몇 px는 부드럽게 그려져 반투명일 수 있다.
 MIN_FILLED_RATIO = 0.95
-# 선 그림 SVG처럼 512 좌표를 256px로 보여 주는 노란 면과 짙은 테두리.
+# 선 그림 SVG처럼 512 좌표를 256px로 보여 주는 노란 면과 짙은 바깥 선.
 # 면을 흰색이 아닌 색으로 둔 것은 SVG에 적은 색이 그대로 나오는지 보려는 것.
 SQUARE_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 512 512">'
@@ -67,7 +67,7 @@ def test_render_is_transparent_outside_shape():
     for corner in [(0, 0), (255, 0), (0, 255), (255, 255)]:
         assert image.getpixel(corner)[3] == 0
     assert image.getpixel((128, 128)) == (0xE0, 0xB0, 0x30, 255)  # 가운데는 면 색 그대로
-    assert image.getpixel((50, 128))[:3] == (0x22, 0x22, 0x22)  # 테두리(512 좌표 100 → 50)
+    assert image.getpixel((50, 128))[:3] == (0x22, 0x22, 0x22)  # 바깥 선(512 좌표 100 → 50)
 
 
 def test_render_scales_view_box_to_size():

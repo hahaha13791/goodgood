@@ -87,7 +87,7 @@ def test_svg_draws_filled_shape_with_outline():
     edgePx = round(FRAME_SIZE_PX * 0.2)  # 정사각형 윗변이 프레임에서 지나는 줄
     assert tuple(pixels[128, 128]) == (255, 255, 255, 255)  # 가운데는 흰 면
     assert pixels[10, 10, 3] == 0  # 밖은 투명
-    assert pixels[edgePx, 128, 3] > 0  # 윗변에 테두리 선
+    assert pixels[edgePx, 128, 3] > 0  # 윗변에 바깥 선
 
 
 def test_ring_svg_has_see_through_hole():
