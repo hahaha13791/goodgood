@@ -13,6 +13,7 @@ from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 from shiboken6 import isValid
 
+from desktop.feed.scheduler import ManualRequestOutcome
 from desktop.main_window import MainWindow
 from desktop.overlay_window import OverlayWindow
 from desktop.widgets import tray_menu
@@ -39,7 +40,7 @@ class ControlledNewsRequest(QObject):
     """트레이가 보는 즉시 조회 가능 여부와 안내를 테스트에서 제어한다."""
 
     requestAvailabilityChanged = Signal()
-    manualRequestFinishedWithoutDisplay = Signal(str)
+    manualRequestFinishedWithoutDisplay = Signal(object)
 
     def __init__(self) -> None:
         super().__init__()
@@ -196,8 +197,27 @@ def test_start_creates_visible_tray_icon_with_context_menu(
     assert not _findAction(menu, "뉴스 표시 재개").isEnabled()
 
 
+@pytest.mark.parametrize(
+    ("outcome", "expectedMessage"),
+    (
+        (ManualRequestOutcome.NO_NEWS, "지금 표시할 뉴스가 없습니다."),
+        (
+            ManualRequestOutcome.REQUEST_FAILED,
+            "뉴스를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.",
+        ),
+        (
+            ManualRequestOutcome.IMAGE_UNAVAILABLE,
+            "뉴스 이미지를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.",
+        ),
+    ),
+    ids=("no-news", "request-failed", "image-unavailable"),
+)
 def test_news_action_follows_scheduler_and_forwards_manual_feedback(
-    qtApp: QApplication, mainWindow: MainWindow, trayIcons: list[QSystemTrayIcon]
+    qtApp: QApplication,
+    mainWindow: MainWindow,
+    trayIcons: list[QSystemTrayIcon],
+    outcome: ManualRequestOutcome,
+    expectedMessage: str,
 ) -> None:
     """메뉴에서 즉시 조회하고 트레이가 열린 동안에만 결과 안내를 전달한다."""
     schedule = ControlledNewsRequest()
@@ -217,11 +237,10 @@ def test_news_action_follows_scheduler_and_forwards_manual_feedback(
         action.trigger()
         assert schedule.requests == 1 and not action.isEnabled()
 
-        message = "지금 표시할 뉴스가 없습니다."
-        schedule.manualRequestFinishedWithoutDisplay.emit(message)
-        assert icon.messages == [("지금 뉴스 보기", message)]
+        schedule.manualRequestFinishedWithoutDisplay.emit(outcome)
+        assert icon.messages == [("지금 뉴스 보기", expectedMessage)]
         tray.stop()
-        schedule.manualRequestFinishedWithoutDisplay.emit(message)
+        schedule.manualRequestFinishedWithoutDisplay.emit(outcome)
         assert len(icon.messages) == 1
     finally:
         tray.stop()

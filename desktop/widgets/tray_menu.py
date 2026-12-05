@@ -5,11 +5,17 @@ import logging
 from PySide6.QtCore import QMetaObject, QObject, Qt, Signal, Slot
 from PySide6.QtWidgets import QApplication, QMenu, QStyle, QSystemTrayIcon
 
-from desktop.feed.scheduler import NewsScheduler
+from desktop.feed.scheduler import ManualRequestOutcome, NewsScheduler
 from desktop.main_window import MainWindow
 
 _LOGGER = logging.getLogger(__name__)
 _REQUEST_NOW_LABEL = "지금 뉴스 보기"
+_RETRY_LATER_MESSAGE = "잠시 후 다시 시도해 주세요."
+_REQUEST_NOW_MESSAGES = {
+    ManualRequestOutcome.NO_NEWS: "지금 표시할 뉴스가 없습니다.",
+    ManualRequestOutcome.REQUEST_FAILED: f"뉴스를 불러오지 못했습니다. {_RETRY_LATER_MESSAGE}",
+    ManualRequestOutcome.IMAGE_UNAVAILABLE: f"뉴스 이미지를 불러오지 못했습니다. {_RETRY_LATER_MESSAGE}",
+}
 
 
 class SystemTray(QObject):
@@ -117,11 +123,11 @@ class SystemTray(QObject):
             action.triggered.connect(syncActions)
         syncActions()
 
-    @Slot(str)
-    def _showRequestNowMessage(self, message: str) -> None:
+    @Slot(object)
+    def _showRequestNowMessage(self, outcome: ManualRequestOutcome) -> None:
         """메뉴에서 요청했지만 뉴스가 표시되지 않은 이유를 트레이로 안내한다."""
         if self._icon is not None:
-            self._icon.showMessage(_REQUEST_NOW_LABEL, message)
+            self._icon.showMessage(_REQUEST_NOW_LABEL, _REQUEST_NOW_MESSAGES[outcome])
 
     def _releaseResources(self) -> None:
         """신호 연결을 해제하고 아이콘과 메뉴를 다음 Qt 이벤트에서 삭제한다."""

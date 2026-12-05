@@ -25,11 +25,21 @@ class _Phase(Enum):
     PRESENTING = auto()
 
 
+class ManualRequestOutcome(Enum):
+    """수동 조회가 기사를 표시하지 못한 이유."""
+
+    NO_NEWS = auto()
+    REQUEST_FAILED = auto()
+    IMAGE_UNAVAILABLE = auto()
+
+
 class NewsScheduler(QObject):
     """한 건씩 조회, 다운로드, 표시한 뒤 다음 조회를 예약한다."""
 
+    # 지금 뉴스 보기를 실행할 수 있는 상태가 바뀌면 알린다.
     requestAvailabilityChanged = Signal()
-    manualRequestFinishedWithoutDisplay = Signal(str)
+    # 수동 조회가 표시 없이 끝나면 다음 조회를 예약한 뒤 그 이유를 알린다.
+    manualRequestFinishedWithoutDisplay = Signal(object)
 
     def __init__(
         self,
@@ -164,12 +174,11 @@ class NewsScheduler(QObject):
             self._pendingArticle = result
             self._phase = _Phase.PREPARING
             self._cache.prepareFrames(result.frames_url)
+        elif isinstance(result, ApiFailure):
+            _LOGGER.warning("다음 기사 조회에 실패했습니다. %s", result)
+            self._finishWithoutDisplay(ManualRequestOutcome.REQUEST_FAILED)
         else:
-            message = "지금 표시할 뉴스가 없습니다."
-            if isinstance(result, ApiFailure):
-                _LOGGER.warning("다음 기사 조회에 실패했습니다. %s", result)
-                message = "뉴스를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요."
-            self._finishWithoutDisplay(message)
+            self._finishWithoutDisplay(ManualRequestOutcome.NO_NEWS)
 
     @Slot(object)
     def _framesCompleted(self, result: Path | FrameFailure) -> None:
@@ -185,7 +194,7 @@ class NewsScheduler(QObject):
                 return
         else:
             _LOGGER.warning("뉴스 프레임을 준비하지 못했습니다. %s", result)
-        self._finishWithoutDisplay("뉴스 이미지를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.")
+        self._finishWithoutDisplay(ManualRequestOutcome.IMAGE_UNAVAILABLE)
 
     @Slot(object, bool)
     def _displayEnded(self, article: NextItem, isComplete: bool) -> None:
@@ -205,12 +214,12 @@ class NewsScheduler(QObject):
         if failure is not None:
             _LOGGER.warning("뉴스 %s 이벤트를 보내지 못했습니다. %s", event.event, failure)
 
-    def _finishWithoutDisplay(self, message: str) -> None:
+    def _finishWithoutDisplay(self, outcome: ManualRequestOutcome) -> None:
         isManual = self._isManualRequest
         self._isManualRequest = False
         self._scheduleNext()
         if isManual:
-            self.manualRequestFinishedWithoutDisplay.emit(message)
+            self.manualRequestFinishedWithoutDisplay.emit(outcome)
 
     def _scheduleNext(self) -> None:
         self._phase = _Phase.WAITING

@@ -15,7 +15,7 @@ from desktop.animations.presentation import PRESENTATION_DURATION_MS
 from desktop.feed import scheduler
 from desktop.feed.api_client import ApiError, ApiFailure, HealthClient
 from desktop.feed.frame_cache import FrameError, FrameFailure
-from desktop.feed.scheduler import NewsScheduler
+from desktop.feed.scheduler import ManualRequestOutcome, NewsScheduler
 from desktop.main_window import MainWindow
 from desktop.overlay_window import OverlayWindow
 from desktop.settings.settings_store import DEFAULT_SETTINGS, AppSettings
@@ -298,23 +298,26 @@ def test_request_now_does_not_replace_a_separately_shown_overlay(
 
 @pytest.mark.parametrize("isManual", (False, True), ids=("automatic", "manual"))
 @pytest.mark.parametrize(
-    ("outcome", "expectedMessage"),
+    ("outcome", "expectedOutcome"),
     (
-        ("empty", "지금 표시할 뉴스가 없습니다."),
-        ("request-failed", "뉴스를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요."),
-        ("frames-failed", "뉴스 이미지를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요."),
-        ("frames-missing", "뉴스 이미지를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요."),
+        ("empty", ManualRequestOutcome.NO_NEWS),
+        ("request-failed", ManualRequestOutcome.REQUEST_FAILED),
+        ("frames-failed", ManualRequestOutcome.IMAGE_UNAVAILABLE),
+        ("frames-missing", ManualRequestOutcome.IMAGE_UNAVAILABLE),
     ),
 )
 def test_unshown_news_reschedules_and_only_manual_requests_notify(
-    runningSchedule: RunningSchedule, isManual: bool, outcome: str, expectedMessage: str
+    runningSchedule: RunningSchedule,
+    isManual: bool,
+    outcome: str,
+    expectedOutcome: ManualRequestOutcome,
 ) -> None:
     """기사 없음과 조회·준비 실패 뒤 예약을 살리고 수동 조회에만 이유를 알린다."""
     run = runningSchedule
     timer = run.schedule._timer
-    notices: list[tuple[str, bool]] = []
+    notices: list[tuple[ManualRequestOutcome, bool]] = []
     run.schedule.manualRequestFinishedWithoutDisplay.connect(
-        lambda message: notices.append((message, timer.isActive()))
+        lambda reason: notices.append((reason, timer.isActive()))
     )
     if isManual:
         run.news.finish(None)
@@ -331,7 +334,7 @@ def test_unshown_news_reschedules_and_only_manual_requests_notify(
         else:
             run.frames.finish(run.directory / "missing")
 
-    assert notices == ([(expectedMessage, True)] if isManual else [])
+    assert notices == ([(expectedOutcome, True)] if isManual else [])
     assert run.window.overlayWindow.isHidden() and not run.events.events
     assert timer.isActive()
     assert timer.interval() == DEFAULT_SETTINGS.display_interval_minutes * _MINUTE_MS
@@ -339,7 +342,7 @@ def test_unshown_news_reschedules_and_only_manual_requests_notify(
     run.elapseInterval()
     assert run.news.requests == requestCount + 1 and run.news.isPending
     run.news.finish(None)
-    assert notices == ([(expectedMessage, True)] if isManual else [])
+    assert notices == ([(expectedOutcome, True)] if isManual else [])
 
 
 @pytest.mark.parametrize("isPreparing", (False, True), ids=("news", "frames"))
