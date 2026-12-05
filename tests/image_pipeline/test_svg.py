@@ -16,7 +16,6 @@ SVG_NS = "{http://www.w3.org/2000/svg}"
 SNOWMAN_INPUT = PipelineInput(
     id="06a87cd6e52b2d42", category="life", image_url="shared/mock/photos/snowman.jpg"
 )
-SAMPLE_PHOTOS = ["snowman", "person_speech", "tower", "soccer_ball", "smartphone", "bar_chart"]
 
 
 def drawSvg(svgText: str) -> np.ndarray:
@@ -112,11 +111,10 @@ def test_generate_saves_svg_that_draws(tmp_path):
     assert (pixels[..., 3] > 0).mean() > 0.05  # 그림이 보임
 
 
-@pytest.mark.parametrize("photoName", SAMPLE_PHOTOS)
-def test_real_samples_make_drawable_svg(photoName, realRembg):
-    photo = fetch.preparePhoto(fetch.fetchPhoto(f"shared/mock/photos/{photoName}.jpg", 5))
+def test_real_samples_make_drawable_svg(samplePhotoName, realRembg):
+    photo = fetch.preparePhoto(fetch.fetchPhoto(f"shared/mock/photos/{samplePhotoName}.jpg", 5))
     cleanImage = cutout.cleanCutout(cutout.removeBackground(photo))
-    if photoName == "person_speech":
+    if samplePhotoName == "person_speech":
         cleanImage = cutout.makeSilhouette(cleanImage)
 
     svgText = svgFromClean(cleanImage)

@@ -20,7 +20,6 @@ PERSON_INPUT = PipelineInput(
     object_type="person",
     image_url="shared/mock/photos/person_speech.jpg",
 )
-SAMPLE_PHOTOS = ["snowman", "person_speech", "tower", "soccer_ball", "smartphone", "bar_chart"]
 
 
 def makeClean(sizePx: int = 400, background=(0, 0, 0, 0)) -> Image.Image:
@@ -187,17 +186,16 @@ def test_generate_person_edges_come_after_silhouette(tmp_path):
 # ── 진짜 모델
 
 
-@pytest.mark.parametrize("photoName", SAMPLE_PHOTOS)
-def test_real_sample_has_outline(photoName, realRembg):
-    photo = fetch.preparePhoto(fetch.fetchPhoto(f"shared/mock/photos/{photoName}.jpg", 5))
+def test_real_sample_has_outline(samplePhotoName, realRembg):
+    photo = fetch.preparePhoto(fetch.fetchPhoto(f"shared/mock/photos/{samplePhotoName}.jpg", 5))
     cleanImage = cutout.cleanCutout(cutout.removeBackground(photo))
-    if photoName == "person_speech":
+    if samplePhotoName == "person_speech":
         cleanImage = cutout.makeSilhouette(cleanImage)
 
     workImage, edgeImage = edgesOf(cleanImage)
 
     assert len(edges.findOutline(workImage)) >= 1
-    if photoName == "person_speech":
+    if samplePhotoName == "person_speech":
         assert not edgeImage.any()  # 실루엣은 바깥 윤곽선만
 
 

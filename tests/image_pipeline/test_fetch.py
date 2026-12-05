@@ -551,15 +551,6 @@ def test_slow_download_stops_before_prepare(tmp_path, monkeypatch):
 
 # ── 쓸 수 없는 사진 거르기 (checkPhoto) ──
 
-GOOD_PHOTO_NAMES = [
-    "bar_chart.jpg",
-    "person_speech.jpg",
-    "smartphone.jpg",
-    "snowman.jpg",
-    "soccer_ball.jpg",
-    "tower.jpg",
-]
-
 
 def makeLogo() -> Image.Image:
     """흰 바탕에 색 두 가지로 그린 로고 모양 이미지."""
@@ -576,9 +567,8 @@ def loadMockInput(photoName: str) -> PipelineInput:
     return PipelineInput.model_validate(row)
 
 
-@pytest.mark.parametrize("photoName", GOOD_PHOTO_NAMES)
-def test_check_passes_mock_photos(photoName):
-    photo = fetch.fetchPhoto(f"shared/mock/photos/{photoName}", TIMEOUT_SEC)
+def test_check_passes_mock_photos(samplePhotoName):
+    photo = fetch.fetchPhoto(f"shared/mock/photos/{samplePhotoName}.jpg", TIMEOUT_SEC)
 
     fetch.checkPhoto(photo)  # 예외가 없어야 한다
 
@@ -696,10 +686,9 @@ def test_check_rejects_16bit_grayscale_without_crash():
     assert errorInfo.value.reason == "bad_image"
 
 
-@pytest.mark.parametrize("photoName", GOOD_PHOTO_NAMES)
-def test_generate_saves_input_for_every_sample(photoName, tmp_path):
+def test_generate_saves_input_for_every_sample(samplePhotoName, tmp_path):
     """#21 기준: 샘플 사진이 모두 01_input.png로 저장된다."""
-    pipelineInput = loadMockInput(photoName)
+    pipelineInput = loadMockInput(f"{samplePhotoName}.jpg")
 
     meta = generate(pipelineInput, framesDir=tmp_path / "frames", debugDir=tmp_path / "debug")
 

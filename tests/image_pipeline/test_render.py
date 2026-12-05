@@ -19,7 +19,6 @@ from shared.config import ROOT
 from shared.mock import MOCK_DIR
 from shared.schemas import FRAME_COUNT, FRAME_SIZE_PX, PipelineInput
 
-SAMPLE_PHOTOS = ["snowman", "person_speech", "tower", "soccer_ball", "smartphone", "bar_chart"]
 # 프레임에서 테두리 굵기의 절반 + 크기를 바꿀 때 번지는 몇 px. 대상에서 이보다 먼 곳은 투명해야 한다.
 OUTSIDE_MARGIN_PX = loadStyle()["line_width_px"] // 2 + 2
 # 대상 안에서 흰 면·선으로 덮여야 하는 비율. 가장자리 몇 px는 부드럽게 그려져 반투명일 수 있다.
@@ -208,9 +207,8 @@ def test_render_failure_falls_back_to_default(tmp_path, monkeypatch):
     assert len(list(frameDir.glob("frame_*.png"))) == FRAME_COUNT
 
 
-@pytest.mark.parametrize("photoName", SAMPLE_PHOTOS)
-def test_real_photo_articles_end_as_photo_frames(photoName, realRembg, tmp_path):
-    frameDir, debugDir, record = generateInto(tmp_path, loadMockInput(photoName))
+def test_real_photo_articles_end_as_photo_frames(samplePhotoName, realRembg, tmp_path):
+    frameDir, debugDir, record = generateInto(tmp_path, loadMockInput(samplePhotoName))
 
     assert record["source"] == "photo", record
     assertDrawnOnlyOnSubject(frameDir, debugDir)

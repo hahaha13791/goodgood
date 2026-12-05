@@ -337,11 +337,8 @@ def test_clean_rejects_when_background_was_not_removed():
     assert errorInfo.value.reason == "low_quality"
 
 
-@pytest.mark.parametrize(
-    "photoName", ["snowman", "person_speech", "tower", "soccer_ball", "smartphone", "bar_chart"]
-)
-def test_real_cutout_of_every_sample_passes(photoName, realRembg):
-    cleaned = cutout.cleanCutout(cutout.removeBackground(loadPhoto(photoName)))
+def test_real_cutout_of_every_sample_passes(samplePhotoName, realRembg):
+    cleaned = cutout.cleanCutout(cutout.removeBackground(loadPhoto(samplePhotoName)))
 
     alpha = np.asarray(cleaned.getchannel("A"))
     assert cleaned.width == cleaned.height
