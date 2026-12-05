@@ -20,7 +20,6 @@ PERSON_INPUT = PipelineInput(
     object_type="person",
     image_url="shared/mock/photos/person_speech.jpg",
 )
-SAMPLE_PHOTOS = ["snowman", "person_speech", "tower", "soccer_ball", "smartphone", "bar_chart"]
 
 
 def makeClean(sizePx: int = 400, background=(0, 0, 0, 0)) -> Image.Image:
@@ -180,23 +179,23 @@ def test_generate_person_edges_come_after_silhouette(tmp_path):
     meta = generate(PERSON_INPUT, framesDir=tmp_path / "frames", debugDir=tmp_path / "debug")
 
     names = sorted(path.name for path in (tmp_path / "debug" / meta.id).glob("*.png"))
-    assert names[-2:] == ["04_silhouette.png", "05_edges.png"]
+    edgeIndex = names.index("05_edges.png")
+    assert names[edgeIndex - 1] == "04_silhouette.png"  # 실루엣 바로 다음에 엣지
 
 
 # ── 진짜 모델
 
 
-@pytest.mark.parametrize("photoName", SAMPLE_PHOTOS)
-def test_real_sample_has_outline(photoName, realRembg):
-    photo = fetch.preparePhoto(fetch.fetchPhoto(f"shared/mock/photos/{photoName}.jpg", 5))
+def test_real_sample_has_outline(samplePhotoName, realRembg):
+    photo = fetch.preparePhoto(fetch.fetchPhoto(f"shared/mock/photos/{samplePhotoName}.jpg", 5))
     cleanImage = cutout.cleanCutout(cutout.removeBackground(photo))
-    if photoName == "person_speech":
+    if samplePhotoName == "person_speech":
         cleanImage = cutout.makeSilhouette(cleanImage)
 
     workImage, edgeImage = edgesOf(cleanImage)
 
     assert len(edges.findOutline(workImage)) >= 1
-    if photoName == "person_speech":
+    if samplePhotoName == "person_speech":
         assert not edgeImage.any()  # 실루엣은 바깥 윤곽선만
 
 
@@ -425,7 +424,7 @@ def test_real_samples_stay_light(realRembg):
     maxLines = edges.loadPipelineConfig()["max_lines"]
 
     outline = edges.simplifyLines(edges.findOutline(workImage))
-    lines = edges.simplifyLines(edges.findLines(edges.detectEdges(workImage)), maxLines)
+    lines = edges.simplifyLines(edges.findLines(edges.detectEdges(workImage), maxLines))
 
     assert len(lines) <= maxLines
     assert sum(len(points) for points in outline + lines) < 1000  # 줄이기 전에는 4천 개 넘음

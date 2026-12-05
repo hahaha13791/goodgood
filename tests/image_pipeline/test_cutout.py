@@ -89,7 +89,7 @@ def test_generate_saves_real_cutout(realRembg, tmp_path):
     with Image.open(tmp_path / "debug" / meta.id / "02_cutout.png") as cutImage:
         assert cutImage.mode == "RGBA"
         assert cutImage.getchannel("A").getextrema()[0] == 0  # 투명한 배경이 있음
-    assert readRecord(tmp_path / "debug", meta)["photo_error"] == "internal"  # 뒷단계가 아직 없음
+    assert readRecord(tmp_path / "debug", meta)["source"] == "photo"  # 프레임까지 사진으로 만듦
 
 
 # ── 모델 파일이 없거나 rembg가 실패할 때
@@ -337,11 +337,8 @@ def test_clean_rejects_when_background_was_not_removed():
     assert errorInfo.value.reason == "low_quality"
 
 
-@pytest.mark.parametrize(
-    "photoName", ["snowman", "person_speech", "tower", "soccer_ball", "smartphone", "bar_chart"]
-)
-def test_real_cutout_of_every_sample_passes(photoName, realRembg):
-    cleaned = cutout.cleanCutout(cutout.removeBackground(loadPhoto(photoName)))
+def test_real_cutout_of_every_sample_passes(samplePhotoName, realRembg):
+    cleaned = cutout.cleanCutout(cutout.removeBackground(loadPhoto(samplePhotoName)))
 
     alpha = np.asarray(cleaned.getchannel("A"))
     assert cleaned.width == cleaned.height

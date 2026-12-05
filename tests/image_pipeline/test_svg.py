@@ -1,18 +1,14 @@
-"""⑥ 윤곽선 → SVG(svg.py). 만든 SVG는 Qt로 실제로 그려 보고 확인한다."""
+"""⑥ 윤곽선 → SVG(svg.py). 만든 SVG는 render.renderSvg로 실제로 그려 보고 확인한다."""
 
 import xml.etree.ElementTree as ElementTree
 
 import numpy as np
 import pytest
 from PIL import Image, ImageDraw
-from PySide6.QtCore import QByteArray, Qt
-from PySide6.QtGui import QImage, QPainter
-from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QApplication
 
 from image_pipeline import generate
 from image_pipeline.context import StageError
-from image_pipeline.processors import cutout, edges, fetch, svg
+from image_pipeline.processors import cutout, edges, fetch, render, svg
 from shared.schemas import FRAME_SIZE_PX, PipelineInput
 
 WORK_PX = edges.loadPipelineConfig()["line_work_px"]
@@ -20,24 +16,11 @@ SVG_NS = "{http://www.w3.org/2000/svg}"
 SNOWMAN_INPUT = PipelineInput(
     id="06a87cd6e52b2d42", category="life", image_url="shared/mock/photos/snowman.jpg"
 )
-SAMPLE_PHOTOS = ["snowman", "person_speech", "tower", "soccer_ball", "smartphone", "bar_chart"]
 
 
-def renderSvg(svgText: str) -> np.ndarray:
-    """SVG를 256px 투명 RGBA로 그린다. 브라우저 대신 Qt로 확인한다."""
-    # 주의: A 파트 테스트와 같은 QApplication을 쓴다 (한 프로세스에 하나만 둘 수 있음)
-    if QApplication.instance() is None:
-        renderSvg.app = QApplication(["pytest", "-platform", "offscreen"])
-    renderer = QSvgRenderer(QByteArray(svgText.encode("utf-8")))
-    assert renderer.isValid()
-    image = QImage(FRAME_SIZE_PX, FRAME_SIZE_PX, QImage.Format.Format_RGBA8888)
-    image.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(image)
-    renderer.render(painter)
-    painter.end()
-    rowBytes = image.bytesPerLine()
-    pixels = np.frombuffer(bytes(image.constBits()), np.uint8).reshape(FRAME_SIZE_PX, rowBytes)
-    return pixels[:, : FRAME_SIZE_PX * 4].reshape(FRAME_SIZE_PX, FRAME_SIZE_PX, 4)
+def drawSvg(svgText: str) -> np.ndarray:
+    """SVG를 256px 투명 RGBA 픽셀 배열로 그린다. 브라우저 대신 파이프라인의 그리기 단계로 확인한다."""
+    return np.asarray(render.renderSvg(svgText))
 
 
 def squareOutline() -> list[np.ndarray]:
@@ -50,7 +33,7 @@ def svgFromClean(cleanImage: Image.Image) -> str:
     workImage = edges.toWorkImage(cleanImage)
     outline = edges.simplifyLines(edges.findOutline(workImage))
     lines = edges.simplifyLines(
-        edges.findLines(edges.detectEdges(workImage)), edges.loadPipelineConfig()["max_lines"]
+        edges.findLines(edges.detectEdges(workImage), edges.loadPipelineConfig()["max_lines"])
     )
     return svg.contoursToSvg(outline, lines, workImage.width)
 
@@ -99,7 +82,7 @@ def test_no_outline_is_low_quality():
 
 
 def test_svg_draws_filled_shape_with_outline():
-    pixels = renderSvg(svg.contoursToSvg(squareOutline(), [], WORK_PX))
+    pixels = drawSvg(svg.contoursToSvg(squareOutline(), [], WORK_PX))
 
     edgePx = round(FRAME_SIZE_PX * 0.2)  # 정사각형 윗변이 프레임에서 지나는 줄
     assert tuple(pixels[128, 128]) == (255, 255, 255, 255)  # 가운데는 흰 면
@@ -113,7 +96,7 @@ def test_ring_svg_has_see_through_hole():
     draw.ellipse((40, 40, 360, 360), fill=(200, 60, 40, 255))
     draw.ellipse((140, 140, 260, 260), fill=(0, 0, 0, 0))
 
-    pixels = renderSvg(svgFromClean(ring))
+    pixels = drawSvg(svgFromClean(ring))
 
     assert pixels[128, 128, 3] == 0  # 가운데 구멍은 투명
     assert pixels[128, 40, 3] == 255  # 고리 부분은 채워짐
@@ -124,18 +107,17 @@ def test_generate_saves_svg_that_draws(tmp_path):
 
     svgFiles = list((tmp_path / "debug" / meta.id).glob("*_line.svg"))
     assert len(svgFiles) == 1
-    pixels = renderSvg(svgFiles[0].read_text(encoding="utf-8"))
+    pixels = drawSvg(svgFiles[0].read_text(encoding="utf-8"))
     assert (pixels[..., 3] > 0).mean() > 0.05  # 그림이 보임
 
 
-@pytest.mark.parametrize("photoName", SAMPLE_PHOTOS)
-def test_real_samples_make_drawable_svg(photoName, realRembg):
-    photo = fetch.preparePhoto(fetch.fetchPhoto(f"shared/mock/photos/{photoName}.jpg", 5))
+def test_real_samples_make_drawable_svg(samplePhotoName, realRembg):
+    photo = fetch.preparePhoto(fetch.fetchPhoto(f"shared/mock/photos/{samplePhotoName}.jpg", 5))
     cleanImage = cutout.cleanCutout(cutout.removeBackground(photo))
-    if photoName == "person_speech":
+    if samplePhotoName == "person_speech":
         cleanImage = cutout.makeSilhouette(cleanImage)
 
     svgText = svgFromClean(cleanImage)
 
     assert len(svgText.encode("utf-8")) < 30_000  # 프레임 6장을 만들 수 있을 만큼 가벼움
-    assert (renderSvg(svgText)[..., 3] > 0).any()
+    assert (drawSvg(svgText)[..., 3] > 0).any()

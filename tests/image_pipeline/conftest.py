@@ -13,6 +13,9 @@ from image_pipeline.processors import cutout, fetch
 REAL_RUN_REMBG = cutout._runRembg
 REAL_GET_SESSION = cutout.getSession
 
+# 정상 목업 사진 이름(shared/mock/photos/{이름}.jpg). 진짜 사진 테스트는 samplePhotoName으로 받는다.
+SAMPLE_PHOTOS = ["snowman", "person_speech", "tower", "soccer_ball", "smartphone", "bar_chart"]
+
 # 목업 데이터가 일부러 쓰는 문서용 도메인(RFC 2606). 막기는 하되 테스트 실패로 보지 않는다.
 DOC_DOMAINS = ("example.com", "example.net", "example.org")
 
@@ -104,3 +107,9 @@ def realRembg(monkeypatch):
         pytest.skip("rembg 모델 파일 없음 (python -m image_pipeline.download_models)")
     monkeypatch.setattr(cutout, "_runRembg", REAL_RUN_REMBG)
     monkeypatch.setattr(cutout, "getSession", REAL_GET_SESSION)
+
+
+@pytest.fixture(params=SAMPLE_PHOTOS)
+def samplePhotoName(request) -> str:
+    """정상 목업 사진 이름. 이 fixture를 받는 테스트는 사진마다 한 번씩 돈다."""
+    return request.param
