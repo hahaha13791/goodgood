@@ -29,9 +29,6 @@ DEBUG_LINE_COLOR = (40, 90, 200)
 DEBUG_THICKNESS_PX = 1
 # cv2.drawContours에 넘기면 목록의 윤곽선을 모두 그리는 값
 ALL_CONTOURS = -1
-# 선 나누기에서 이미 고른 윤곽선과 이 거리(px) 안에 있는 점은 같은 선으로 보는데, 그 최소값
-# (1px 선의 안쪽·바깥쪽 테두리는 계단 모양 때문에 1px까지 어긋난다)
-MIN_SAME_LINE_PX = 1
 
 
 def toWorkImage(cleanImage: Image.Image) -> Image.Image:
@@ -132,7 +129,8 @@ def findLines(edgeImage: np.ndarray, maxCount: int | None = None) -> list[np.nda
     # 틈 잇기(반지름 edge_close_px)는 그 두 배 너비의 틈까지 메워 엣지 두 줄을 한 띠로 합친다.
     # 사진 속 가는 검은 선은 양쪽에 엣지가 두 줄 생겨 이렇게 띠가 되고, 띠의 안팎 윤곽은
     # 최대 (2 × edge_close_px + 1)px 떨어진다. 이 안이면 같은 선으로 본다.
-    sameLinePx = max(MIN_SAME_LINE_PX, 2 * config["edge_close_px"] + 1)
+    # edge_close_px가 0이어도 1px이 되어, 1px 선의 안팎 테두리가 계단 모양으로 어긋나는 것은 덮는다.
+    sameLinePx = 2 * config["edge_close_px"] + 1
     count, labels, stats, _ = cv2.connectedComponentsWithStats(
         (edgeImage > 0).astype(np.uint8), connectivity=8
     )
