@@ -45,7 +45,8 @@ def main() -> int:
     app = QApplication([sys.argv[0], *qtArgs])
     settings = loadSettings()
     window = MainWindow(settings, serverUrl=args.server_url)
-    tray = SystemTray(app, window)
+    scheduler = NewsScheduler(window, args.server_url) if framesDir is None else None
+    tray = SystemTray(app, window, scheduler=scheduler)
     tray.settingsRequested.connect(window.showSettings)
     tray.start()
     hotkey = HotkeyManager(app, settings.toggle_hotkey, window.toggleOverlay)
@@ -55,11 +56,10 @@ def main() -> int:
     # 메인 창이 포커스를 받기 전에 사용 중인 앱을 한 번 확인한다.
     fullscreenMonitor.start()
     window.show()
-    if framesDir is None:
-        scheduler = NewsScheduler(window, args.server_url)
+    if scheduler is not None:
         app.aboutToQuit.connect(scheduler.stop)
         scheduler.start()
-    elif window.updateNewsFrames(framesDir, article):
+    elif framesDir is not None and window.updateNewsFrames(framesDir, article):
         window.showInitialOverlay()
     return app.exec()
 

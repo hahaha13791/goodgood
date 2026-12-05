@@ -4,7 +4,7 @@ import logging
 from enum import Enum, auto
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QTimer, Slot
+from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
 from desktop.feed.api_client import NEWS_TIMEOUT_MS, ApiFailure, EventClient, NewsClient, NextResult
 from desktop.feed.frame_cache import FRAME_TIMEOUT_MS, FrameCache, FrameFailure
@@ -25,8 +25,21 @@ class _Phase(Enum):
     PRESENTING = auto()
 
 
+class ManualRequestOutcome(Enum):
+    """수동 조회가 기사를 표시하지 못한 이유."""
+
+    NO_NEWS = auto()
+    REQUEST_FAILED = auto()
+    IMAGE_UNAVAILABLE = auto()
+
+
 class NewsScheduler(QObject):
     """한 건씩 조회, 다운로드, 표시한 뒤 다음 조회를 예약한다."""
+
+    # 지금 뉴스 보기를 실행할 수 있는 상태가 바뀌면 알린다.
+    requestAvailabilityChanged = Signal()
+    # 수동 조회가 표시 없이 끝나면 다음 조회를 예약한 뒤 그 이유를 알린다.
+    manualRequestFinishedWithoutDisplay = Signal(object)
 
     def __init__(
         self,
@@ -55,10 +68,13 @@ class NewsScheduler(QObject):
         self._cache.completed.connect(self._framesCompleted)
         self._events.completed.connect(self._eventCompleted)
         window.overlayControlsChanged.connect(self._syncControls)
+        window.overlayWindow.visibilityChanged.connect(self._syncRequestAvailability)
         window.newsDisplayEnded.connect(self._displayEnded)
         window.newsArticleOpened.connect(self._articleOpened)
 
         self._isRunning = False
+        self._isRequestNowAvailable = False
+        self._isManualRequest = False
         self._phase = _Phase.WAITING
         self._pendingArticle: NextItem | None = None
         self._hasOpenedArticle = False
@@ -70,6 +86,16 @@ class NewsScheduler(QObject):
         if not self._isRunning:
             self._isRunning = True
             self._syncControls()
+
+    def canRequestNow(self) -> bool:
+        """대기 중이고 현재 표시를 바꾸지 않을 때 수동 조회를 허용한다."""
+        return self._canStartRequest() and not self._window.overlayWindow.isVisible()
+
+    @Slot()
+    def requestNow(self) -> None:
+        """다음 자동 조회를 기다리지 않고 기존 조회 흐름을 한 번 시작한다."""
+        if self.canRequestNow():
+            self._requestNext(isManual=True)
 
     @Slot()
     def stop(self) -> None:
@@ -83,6 +109,7 @@ class NewsScheduler(QObject):
             self._window.hideOverlay()
         self._cancelRequests()
         self._events.cancel()
+        self._syncRequestAvailability()
 
     @Slot()
     def _syncControls(self) -> None:
@@ -101,6 +128,7 @@ class NewsScheduler(QObject):
                 self._timer.stop()
             if self._phase in (_Phase.FETCHING, _Phase.PREPARING):
                 self._cancelRequests()
+            self._syncRequestAvailability()
             return
 
         if self._phase is _Phase.WAITING and not self._timer.isActive():
@@ -108,25 +136,35 @@ class NewsScheduler(QObject):
                 self._timer.start(self._remainingMs)
             else:
                 self._requestNext()
+        self._syncRequestAvailability()
+
+    @Slot()
+    def _syncRequestAvailability(self) -> None:
+        isAvailable = self.canRequestNow()
+        if isAvailable != self._isRequestNowAvailable:
+            self._isRequestNowAvailable = isAvailable
+            self.requestAvailabilityChanged.emit()
+
+    def _canStartRequest(self) -> bool:
+        return self._isRunning and self._phase is _Phase.WAITING and self._window.canRequestNews()
 
     def _cancelRequests(self) -> None:
         self._phase = _Phase.WAITING
         self._pendingArticle = None
+        self._isManualRequest = False
         self._client.cancel()
         self._cache.cancel()
 
     @Slot()
-    def _requestNext(self) -> None:
-        if (
-            not self._isRunning
-            or self._phase is not _Phase.WAITING
-            or not self._window.canRequestNews()
-        ):
+    def _requestNext(self, *, isManual: bool = False) -> None:
+        if not self._canStartRequest():
             return
         self._timer.stop()
         self._remainingMs = 0
         self._phase = _Phase.FETCHING
+        self._isManualRequest = isManual
         self._client.fetchNext()
+        self._syncRequestAvailability()
 
     @Slot(object)
     def _nextCompleted(self, result: NextResult) -> None:
@@ -136,10 +174,11 @@ class NewsScheduler(QObject):
             self._pendingArticle = result
             self._phase = _Phase.PREPARING
             self._cache.prepareFrames(result.frames_url)
+        elif isinstance(result, ApiFailure):
+            _LOGGER.warning("다음 기사 조회에 실패했습니다. %s", result)
+            self._finishWithoutDisplay(ManualRequestOutcome.REQUEST_FAILED)
         else:
-            if isinstance(result, ApiFailure):
-                _LOGGER.warning("다음 기사 조회에 실패했습니다. %s", result)
-            self._scheduleNext()
+            self._finishWithoutDisplay(ManualRequestOutcome.NO_NEWS)
 
     @Slot(object)
     def _framesCompleted(self, result: Path | FrameFailure) -> None:
@@ -151,10 +190,11 @@ class NewsScheduler(QObject):
             self._phase = _Phase.PRESENTING
             self._hasOpenedArticle = False
             if self._window.showNewsArticle(result, article):
+                self._isManualRequest = False
                 return
         else:
             _LOGGER.warning("뉴스 프레임을 준비하지 못했습니다. %s", result)
-        self._scheduleNext()
+        self._finishWithoutDisplay(ManualRequestOutcome.IMAGE_UNAVAILABLE)
 
     @Slot(object, bool)
     def _displayEnded(self, article: NextItem, isComplete: bool) -> None:
@@ -173,6 +213,13 @@ class NewsScheduler(QObject):
     def _eventCompleted(self, event: EventIn, failure: ApiFailure | None) -> None:
         if failure is not None:
             _LOGGER.warning("뉴스 %s 이벤트를 보내지 못했습니다. %s", event.event, failure)
+
+    def _finishWithoutDisplay(self, outcome: ManualRequestOutcome) -> None:
+        isManual = self._isManualRequest
+        self._isManualRequest = False
+        self._scheduleNext()
+        if isManual:
+            self.manualRequestFinishedWithoutDisplay.emit(outcome)
 
     def _scheduleNext(self) -> None:
         self._phase = _Phase.WAITING
