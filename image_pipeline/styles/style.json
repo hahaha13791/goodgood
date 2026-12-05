@@ -1,5 +1,6 @@
 {
   "line_width_px": 6,
+  "line_color": "#222222",
   "border_width_px": 8,
   "border_color": "#ffffff",
   "silhouette_color": "#3a3f4b",

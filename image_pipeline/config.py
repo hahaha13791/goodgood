@@ -26,12 +26,13 @@ COLOR_PATTERN = re.compile(r"#[0-9a-fA-F]{6}")
 # 굵기·여백(px)의 상한. 프레임의 1/8: padding_px가 1/4(64)이면 임시 기본 그림의 동그라미가 점이 된다
 MAX_STYLE_PX = FRAME_SIZE_PX // 8
 STYLE_PX_KEYS = ("line_width_px", "border_width_px", "padding_px")
-STYLE_COLOR_KEYS = ("border_color", "silhouette_color")
+STYLE_COLOR_KEYS = ("line_color", "border_color", "silhouette_color")
 
 # style.json을 못 읽거나 값 하나가 틀렸을 때 그 자리에 쓰는 값.
 # 주의: style.json과 같은 값으로 둔다. 한쪽만 고치면 test_default_style_matches_repo_file이 알려 준다.
 DEFAULT_STYLE: dict = {
     "line_width_px": 6,
+    "line_color": "#222222",
     "border_width_px": 8,
     "border_color": "#ffffff",
     "silhouette_color": "#3a3f4b",

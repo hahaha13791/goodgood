@@ -19,9 +19,10 @@ from shared.config import ROOT
 from shared.mock import MOCK_DIR
 from shared.schemas import FRAME_COUNT, FRAME_SIZE_PX, PipelineInput
 
-# 프레임에서 테두리 굵기의 절반 + 크기를 바꿀 때 번지는 몇 px. 대상에서 이보다 먼 곳은 투명해야 한다.
-OUTSIDE_MARGIN_PX = loadStyle()["line_width_px"] // 2 + 2
-# 대상 안에서 흰 면·선으로 덮여야 하는 비율. 가장자리 몇 px는 부드럽게 그려져 반투명일 수 있다.
+# 프레임에서 선 굵기의 절반 + 흰 테두리 + 크기를 바꿀 때 번지는 몇 px. 대상에서 이보다 먼 곳은
+# 투명해야 한다.
+OUTSIDE_MARGIN_PX = loadStyle()["line_width_px"] // 2 + loadStyle()["border_width_px"] + 2
+# 대상 안에서 면·선으로 덮여야 하는 비율. 가장자리 몇 px는 부드럽게 그려져 반투명일 수 있다.
 MIN_FILLED_RATIO = 0.95
 # 선 그림 SVG처럼 512 좌표를 256px로 보여 주는 노란 면과 짙은 테두리.
 # 면을 흰색이 아닌 색으로 둔 것은 SVG에 적은 색이 그대로 나오는지 보려는 것.
@@ -167,7 +168,7 @@ def assertDrawnOnlyOnSubject(frameDir: Path, debugDir: Path) -> None:
     )
     alpha = readAlpha(frameDir / "frame_00.png")
     assert not alpha[nearSubject == 0].any()  # 대상에서 먼 곳은 모두 투명
-    assert (alpha[subject] == 255).mean() > MIN_FILLED_RATIO  # 대상 자리는 흰 면으로 채워짐
+    assert (alpha[subject] == 255).mean() > MIN_FILLED_RATIO  # 대상 자리는 면으로 채워짐
 
 
 def test_generate_photo_article_makes_six_same_frames(tmp_path):
@@ -212,3 +213,6 @@ def test_real_photo_articles_end_as_photo_frames(samplePhotoName, realRembg, tmp
 
     assert record["source"] == "photo", record
     assertDrawnOnlyOnSubject(frameDir, debugDir)
+    alpha = readAlpha(frameDir / "frame_00.png")
+    # 흰 테두리가 프레임 밖으로 잘리지 않음: 프레임 가장자리 한 줄은 모두 투명
+    assert not alpha[[0, -1], :].any() and not alpha[:, [0, -1]].any()

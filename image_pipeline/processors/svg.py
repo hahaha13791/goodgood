@@ -1,8 +1,9 @@
 """⑥ 윤곽선 → SVG.
 
-바깥 윤곽은 흰 면과 테두리 선으로, 안쪽 선은 선으로 그린다.
+바깥 윤곽은 흰 면과 짙은 선으로, 안쪽 선은 선으로 그린다.
 좌표는 작업 크기(line_work_px) 그대로 쓰고 viewBox로 프레임 크기(256px)에 맞춘다.
-색은 기본값이고 카테고리 스타일(#42)에서 바꾼다. 굵기는 style.json의 line_width_px(프레임 기준).
+선 굵기·색은 style.json의 line_width_px(프레임 기준)·line_color. 면 색은 흰색이고,
+카테고리 색과 흰 테두리는 다음 단계(styles/apply_style.py)에서 입힌다.
 """
 
 import numpy as np
@@ -12,8 +13,7 @@ from image_pipeline.context import StageError
 from shared.schemas import FRAME_SIZE_PX
 
 DEFAULT_FILL_COLOR = "#ffffff"
-DEFAULT_LINE_COLOR = "#222222"
-# 안쪽 선은 바깥 테두리보다 가늘게 그린다
+# 안쪽 선은 바깥 선보다 가늘게 그린다
 INNER_LINE_WIDTH_RATIO = 0.5
 
 
@@ -26,8 +26,10 @@ def contoursToSvg(
     """
     if not outline:
         raise StageError("low_quality", "선 그림을 만들 바깥 윤곽선이 없음")
+    style = loadStyle()
+    lineColor = style["line_color"]
     # 굵기 설정은 프레임(256px) 기준이라 작업 크기 좌표로 바꾼다
-    outlineWidth = loadStyle()["line_width_px"] * workPx / sizePx
+    outlineWidth = style["line_width_px"] * workPx / sizePx
     innerWidth = outlineWidth * INNER_LINE_WIDTH_RATIO
     outlinePath = " ".join(_pathData(part) for part in outline)
     linePaths = "".join(f'<path d="{_pathData(line)}"/>' for line in lines)
@@ -35,8 +37,8 @@ def contoursToSvg(
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{sizePx}" height="{sizePx}" '
         f'viewBox="0 0 {workPx} {workPx}">'
         f'<path class="outline" d="{outlinePath}" fill="{DEFAULT_FILL_COLOR}" fill-rule="evenodd" '
-        f'stroke="{DEFAULT_LINE_COLOR}" stroke-width="{outlineWidth:.1f}" stroke-linejoin="round"/>'
-        f'<g class="lines" fill="none" stroke="{DEFAULT_LINE_COLOR}" '
+        f'stroke="{lineColor}" stroke-width="{outlineWidth:.1f}" stroke-linejoin="round"/>'
+        f'<g class="lines" fill="none" stroke="{lineColor}" '
         f'stroke-width="{innerWidth:.1f}" stroke-linecap="round" stroke-linejoin="round">'
         f"{linePaths}</g></svg>"
     )
