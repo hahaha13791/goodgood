@@ -20,7 +20,7 @@ from PIL import Image
 
 from image_pipeline.config import ASSETS_DIR, loadPipelineConfig
 from image_pipeline.context import Deadline, StageContext, StageError
-from image_pipeline.processors import ai_image, cutout, edges, fetch, placeholder, svg
+from image_pipeline.processors import ai_image, cutout, edges, fetch, placeholder, render, svg
 from image_pipeline.record import DEBUG_DIR, FailReason, Record, Source, writeRecord
 from shared.config import FRAMES_DIR
 from shared.schemas import (
@@ -152,7 +152,7 @@ def _tryPath(source: Source, makeFrames, context: StageContext, record: Record):
 
 
 def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
-    """사진 → 배경 제거 → 선 → SVG → 스타일 → 프레임 → PNG. 지금은 SVG까지만 있다."""
+    """사진 → 배경 제거 → 선 → SVG → 스타일 → 프레임 → PNG. 스타일·효과는 아직 없다."""
     pipelineInput = context.pipelineInput
     if not pipelineInput.image_url:
         raise StageError("no_image", "image_url 없음")
@@ -179,8 +179,12 @@ def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
     context.saveDebug("edges", edges.drawLines(workImage, outline, lines))
     svgText = svg.contoursToSvg(outline, lines, workImage.width)
     context.saveDebugText("line", svgText, ".svg")
-    # TODO(#41): SVG를 프레임 PNG로 렌더링하는 단계를 여기에 연결한다.
-    raise StageError("internal", "사진 파이프라인 단계가 아직 없음")
+    # TODO(#42): 그리기 전에 카테고리 스타일(색·흰 테두리)을 SVG에 입힌다.
+    frame = render.renderSvg(svgText)
+    context.saveDebug("frame", frame)
+    # TODO(#43): 흔들림·선 그리기 효과로 프레임마다 다른 그림을 만든다.
+    # 효과가 생기기 전까지는 같은 그림 6장으로 프레임 규격(6장, 8fps)을 지킨다.
+    return [frame.copy() for _ in range(FRAME_COUNT)]
 
 
 def _makeFromAi(context: StageContext) -> list[Image.Image]:

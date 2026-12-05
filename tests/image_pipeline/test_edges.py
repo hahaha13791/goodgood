@@ -180,7 +180,8 @@ def test_generate_person_edges_come_after_silhouette(tmp_path):
     meta = generate(PERSON_INPUT, framesDir=tmp_path / "frames", debugDir=tmp_path / "debug")
 
     names = sorted(path.name for path in (tmp_path / "debug" / meta.id).glob("*.png"))
-    assert names[-2:] == ["04_silhouette.png", "05_edges.png"]
+    edgeIndex = names.index("05_edges.png")
+    assert names[edgeIndex - 1] == "04_silhouette.png"  # 실루엣 바로 다음에 엣지
 
 
 # ── 진짜 모델

@@ -1,16 +1,29 @@
 """⑨ SVG → 투명 PNG(render.py)."""
 
 import base64
+import json
 import subprocess
 import sys
 import textwrap
+from pathlib import Path
 
+import cv2
+import numpy as np
 import pytest
+from PIL import Image
 
-from image_pipeline.processors import render
+from image_pipeline import generate
+from image_pipeline.config import loadStyle
+from image_pipeline.processors import edges, render
 from shared.config import ROOT
-from shared.schemas import FRAME_SIZE_PX
+from shared.mock import MOCK_DIR
+from shared.schemas import FRAME_COUNT, FRAME_SIZE_PX, PipelineInput
 
+SAMPLE_PHOTOS = ["snowman", "person_speech", "tower", "soccer_ball", "smartphone", "bar_chart"]
+# 프레임에서 테두리 굵기의 절반 + 크기를 바꿀 때 번지는 몇 px. 대상에서 이보다 먼 곳은 투명해야 한다.
+OUTSIDE_MARGIN_PX = loadStyle()["line_width_px"] // 2 + 2
+# 대상 안에서 흰 면·선으로 덮여야 하는 비율. 가장자리 몇 px는 부드럽게 그려져 반투명일 수 있다.
+MIN_FILLED_RATIO = 0.95
 # 선 그림 SVG처럼 512 좌표를 256px로 보여 주는 노란 면과 짙은 테두리.
 # 면을 흰색이 아닌 색으로 둔 것은 SVG에 적은 색이 그대로 나오는지 보려는 것.
 SQUARE_SVG = (
@@ -106,3 +119,98 @@ def test_render_works_in_worker_thread_without_qt_app():
 
     assert childResult.returncode == 0, childResult.stderr
     assert childResult.stdout.strip() == "(224, 176, 48, 255)"
+
+
+# ── generate()에 연결
+
+
+def loadMockInput(photoName: str) -> PipelineInput:
+    """목업 기사 중 이 사진을 쓰는 첫 기사."""
+    rows = json.loads((MOCK_DIR / "pipeline_inputs.json").read_text(encoding="utf-8"))
+    row = next(row for row in rows if (row["image_url"] or "").endswith(f"/{photoName}.jpg"))
+    return PipelineInput.model_validate(row)
+
+
+def generateInto(tmp_path, pipelineInput: PipelineInput) -> tuple[Path, Path, dict]:
+    """generate()를 돌리고 (프레임 폴더, 중간 결과 폴더, 내부 기록)을 돌려준다."""
+    meta = generate(pipelineInput, framesDir=tmp_path / "frames", debugDir=tmp_path / "debug")
+    folderName = meta.frame_dir.removeprefix("generated/frames/")
+    debugDir = tmp_path / "debug" / folderName
+    record = json.loads((debugDir / "result.json").read_text(encoding="utf-8"))
+    return tmp_path / "frames" / folderName, debugDir, record
+
+
+def readAlpha(imagePath: Path) -> np.ndarray:
+    with Image.open(imagePath) as image:
+        assert image.size == (FRAME_SIZE_PX, FRAME_SIZE_PX)
+        assert image.mode == "RGBA"
+        return np.asarray(image.getchannel("A"))
+
+
+def loadSubjectMask(debugDir: Path) -> np.ndarray:
+    """선을 찾은 그림(인물이면 실루엣, 아니면 정리된 그림)의 대상 자리를 프레임 크기 참/거짓으로."""
+    sourcePaths = list(debugDir.glob("*_silhouette.png")) or list(debugDir.glob("*_clean.png"))
+    assert len(sourcePaths) == 1
+    with Image.open(sourcePaths[0]) as sourceImage:
+        workImage = edges.toWorkImage(sourceImage)
+    alpha = workImage.getchannel("A").resize(
+        (FRAME_SIZE_PX, FRAME_SIZE_PX), Image.Resampling.NEAREST
+    )
+    return np.asarray(alpha) > 0
+
+
+def assertDrawnOnlyOnSubject(frameDir: Path, debugDir: Path) -> None:
+    """대상에서 먼 곳은 모두 투명하고, 대상 자리는 거의 다 채워졌는지 본다."""
+    subject = loadSubjectMask(debugDir)
+    kernelSizePx = 2 * OUTSIDE_MARGIN_PX + 1
+    nearSubject = cv2.dilate(
+        subject.astype(np.uint8), np.ones((kernelSizePx, kernelSizePx), np.uint8)
+    )
+    alpha = readAlpha(frameDir / "frame_00.png")
+    assert not alpha[nearSubject == 0].any()  # 대상에서 먼 곳은 모두 투명
+    assert (alpha[subject] == 255).mean() > MIN_FILLED_RATIO  # 대상 자리는 흰 면으로 채워짐
+
+
+def test_generate_photo_article_makes_six_same_frames(tmp_path):
+    frameDir, debugDir, record = generateInto(tmp_path, loadMockInput("snowman"))
+
+    assert record["source"] == "photo"
+    framePaths = sorted(frameDir.glob("frame_*.png"))
+    assert len(framePaths) == FRAME_COUNT
+    # 흔들림 효과(#43)가 생기기 전에는 같은 그림 6장
+    assert len({path.read_bytes() for path in framePaths}) == 1
+    alpha = readAlpha(framePaths[0])
+    assert alpha.max() == 255  # 그림이 있음
+    assert alpha.min() == 0  # 투명한 곳도 있음
+    assert len(list(debugDir.glob("*_frame.png"))) == 1  # 중간 결과에도 그린 그림을 남김
+
+
+def test_generate_frame_is_transparent_outside_subject(tmp_path):
+    frameDir, debugDir, _ = generateInto(tmp_path, loadMockInput("snowman"))
+
+    assertDrawnOnlyOnSubject(frameDir, debugDir)
+
+
+def test_render_failure_falls_back_to_default(tmp_path, monkeypatch):
+    calls = []
+
+    def failRender(*args, **kwargs):
+        calls.append(args)
+        raise ValueError("그리기 실패")
+
+    monkeypatch.setattr(render, "renderSvg", failRender)
+
+    frameDir, _, record = generateInto(tmp_path, loadMockInput("snowman"))
+
+    assert calls  # 그리기 단계까지 와서 실패한 것
+    assert record["source"] == "default"
+    assert record["photo_error"] == "internal"
+    assert len(list(frameDir.glob("frame_*.png"))) == FRAME_COUNT
+
+
+@pytest.mark.parametrize("photoName", SAMPLE_PHOTOS)
+def test_real_photo_articles_end_as_photo_frames(photoName, realRembg, tmp_path):
+    frameDir, debugDir, record = generateInto(tmp_path, loadMockInput(photoName))
+
+    assert record["source"] == "photo", record
+    assertDrawnOnlyOnSubject(frameDir, debugDir)

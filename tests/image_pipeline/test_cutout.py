@@ -89,7 +89,7 @@ def test_generate_saves_real_cutout(realRembg, tmp_path):
     with Image.open(tmp_path / "debug" / meta.id / "02_cutout.png") as cutImage:
         assert cutImage.mode == "RGBA"
         assert cutImage.getchannel("A").getextrema()[0] == 0  # 투명한 배경이 있음
-    assert readRecord(tmp_path / "debug", meta)["photo_error"] == "internal"  # 뒷단계가 아직 없음
+    assert readRecord(tmp_path / "debug", meta)["source"] == "photo"  # 프레임까지 사진으로 만듦
 
 
 # ── 모델 파일이 없거나 rembg가 실패할 때

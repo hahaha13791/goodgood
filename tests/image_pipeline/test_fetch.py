@@ -706,7 +706,8 @@ def test_generate_saves_input_for_every_sample(photoName, tmp_path):
     recordDir = tmp_path / "debug" / meta.id
     assert (recordDir / "01_input.png").is_file()
     record = json.loads((recordDir / "result.json").read_text(encoding="utf-8"))
-    assert record["photo_error"] == "internal"  # 사진은 통과, 뒷단계가 아직 없어서 멈춤
+    assert record["source"] == "photo"  # 사진을 받아 프레임까지 만듦
+    assert record["photo_error"] is None
 
 
 def test_generate_rejects_logo_before_prepare(tmp_path, monkeypatch):
