@@ -4,6 +4,7 @@
 """
 
 import logging
+import math
 import threading
 
 import cv2
@@ -149,7 +150,9 @@ def cleanCutout(cutImage: Image.Image) -> Image.Image:
             cv2.INPAINT_TELEA,
         )
     cleaned[..., 3] = mask * 255
-    marginPx = round(max(width, height) * config["cutout_margin_ratio"])
+    # 주의: 반올림하면 작은 대상에서 여백이 비율보다 모자라(긴 변 65px이면 프레임에서 약 1.4px)
+    # config.maxBorderPx가 계산한 흰 테두리가 잘릴 수 있다. 올림해서 늘 비율 이상 둔다.
+    marginPx = math.ceil(max(width, height) * config["cutout_margin_ratio"])
     sidePx = max(width, height) + 2 * marginPx
     canvas = Image.new("RGBA", (sidePx, sidePx), (0, 0, 0, 0))
     subject = Image.fromarray(cleaned[top : top + height, left : left + width], "RGBA")

@@ -6,7 +6,7 @@ import socket
 import pytest
 from PIL import Image, ImageDraw
 
-from image_pipeline import generator
+from image_pipeline import config, generator
 from image_pipeline.processors import cutout, fetch
 
 # 가짜로 바꿔 끼우기 전의 진짜 배경 제거 함수들
@@ -113,3 +113,11 @@ def realRembg(monkeypatch):
 def samplePhotoName(request) -> str:
     """정상 목업 사진 이름. 이 fixture를 받는 테스트는 사진마다 한 번씩 돈다."""
     return request.param
+
+
+@pytest.fixture
+def freshLoadStyle():
+    """loadStyle이 다시 파일을 읽게 한다. 끝나면 다른 테스트를 위해 한 번 더 비운다."""
+    config.loadStyle.cache_clear()
+    yield config.loadStyle
+    config.loadStyle.cache_clear()

@@ -279,6 +279,14 @@ def test_clean_centers_subject_in_square_with_margin():
     assert cleaned.getchannel("A").getbbox() == (10, 35, 110, 85)  # 가운데
 
 
+def test_clean_margin_is_rounded_up():
+    # 긴 변 65px의 10%는 6.5px. 반올림하면 6px이 되어 프레임에서 여백이 약 1.4px 모자라고,
+    # config.maxBorderPx만큼 굵은 흰 테두리가 프레임 밖으로 잘릴 수 있다
+    cleaned = cutout.cleanCutout(makeCutout([(100, 100, 165, 150, 255)]))  # 65x50
+
+    assert cleaned.size == (79, 79)  # 긴 변 65 + 여백 7씩
+
+
 def test_clean_counts_semi_transparent_part_as_subject():
     # 흰 눈사람 몸통처럼 반투명(알파 40)으로 남은 부분도 대상이고, 불투명으로 바뀐다
     cleaned = cutout.cleanCutout(makeCutout([(50, 50, 150, 150, 255), (50, 150, 150, 250, 40)]))

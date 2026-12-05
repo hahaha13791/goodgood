@@ -12,18 +12,21 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from image_pipeline import generate
-from image_pipeline.config import loadStyle
+from image_pipeline import config, generate
+from image_pipeline.config import EDGE_BLEED_PX, loadStyle
 from image_pipeline.processors import edges, render
 from shared.config import ROOT
 from shared.mock import MOCK_DIR
 from shared.schemas import FRAME_COUNT, FRAME_SIZE_PX, PipelineInput
 
-# 프레임에서 테두리 굵기의 절반 + 크기를 바꿀 때 번지는 몇 px. 대상에서 이보다 먼 곳은 투명해야 한다.
-OUTSIDE_MARGIN_PX = loadStyle()["line_width_px"] // 2 + 2
-# 대상 안에서 흰 면·선으로 덮여야 하는 비율. 가장자리 몇 px는 부드럽게 그려져 반투명일 수 있다.
+# 프레임에서 선 굵기의 절반 + 흰 테두리 + 크기를 바꿀 때 번지는 몇 px. 대상에서 이보다 먼 곳은
+# 투명해야 한다.
+OUTSIDE_MARGIN_PX = (
+    loadStyle()["line_width_px"] // 2 + loadStyle()["border_width_px"] + EDGE_BLEED_PX
+)
+# 대상 안에서 면·선으로 덮여야 하는 비율. 가장자리 몇 px는 부드럽게 그려져 반투명일 수 있다.
 MIN_FILLED_RATIO = 0.95
-# 선 그림 SVG처럼 512 좌표를 256px로 보여 주는 노란 면과 짙은 테두리.
+# 선 그림 SVG처럼 512 좌표를 256px로 보여 주는 노란 면과 짙은 바깥 선.
 # 면을 흰색이 아닌 색으로 둔 것은 SVG에 적은 색이 그대로 나오는지 보려는 것.
 SQUARE_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 512 512">'
@@ -66,7 +69,7 @@ def test_render_is_transparent_outside_shape():
     for corner in [(0, 0), (255, 0), (0, 255), (255, 255)]:
         assert image.getpixel(corner)[3] == 0
     assert image.getpixel((128, 128)) == (0xE0, 0xB0, 0x30, 255)  # 가운데는 면 색 그대로
-    assert image.getpixel((50, 128))[:3] == (0x22, 0x22, 0x22)  # 테두리(512 좌표 100 → 50)
+    assert image.getpixel((50, 128))[:3] == (0x22, 0x22, 0x22)  # 바깥 선(512 좌표 100 → 50)
 
 
 def test_render_scales_view_box_to_size():
@@ -167,7 +170,7 @@ def assertDrawnOnlyOnSubject(frameDir: Path, debugDir: Path) -> None:
     )
     alpha = readAlpha(frameDir / "frame_00.png")
     assert not alpha[nearSubject == 0].any()  # 대상에서 먼 곳은 모두 투명
-    assert (alpha[subject] == 255).mean() > MIN_FILLED_RATIO  # 대상 자리는 흰 면으로 채워짐
+    assert (alpha[subject] == 255).mean() > MIN_FILLED_RATIO  # 대상 자리는 면으로 채워짐
 
 
 def test_generate_photo_article_makes_six_same_frames(tmp_path):
@@ -212,3 +215,26 @@ def test_real_photo_articles_end_as_photo_frames(samplePhotoName, realRembg, tmp
 
     assert record["source"] == "photo", record
     assertDrawnOnlyOnSubject(frameDir, debugDir)
+    alpha = readAlpha(frameDir / "frame_00.png")
+    # 흰 테두리가 프레임 밖으로 잘리지 않음: 프레임 가장자리 한 줄은 모두 투명
+    assert not alpha[[0, -1], :].any() and not alpha[:, [0, -1]].any()
+
+
+def test_real_photo_frames_keep_too_thick_border_inside(
+    samplePhotoName, realRembg, tmp_path, monkeypatch, freshLoadStyle
+):
+    # PR 리뷰에서 재현: style.json의 border_width_px를 24로 두면 탑은 위·아래, 축구공은 네 가장자리에서
+    # 흰 테두리가 프레임 밖으로 잘렸다. 이제는 여백에 들어가는 가장 굵은 값으로 줄여 그린다.
+    # 주의: loadStyle은 처음 읽은 값을 기억하므로, 경로를 바꾸기 전에는 부르지 않는다
+    repoStyle = json.loads(config.STYLE_PATH.read_text(encoding="utf-8"))
+    stylePath = tmp_path / "style.json"
+    stylePath.write_text(json.dumps({**repoStyle, "border_width_px": 24}), encoding="utf-8")
+    monkeypatch.setattr(config, "STYLE_PATH", stylePath)
+    usedBorderPx = freshLoadStyle()["border_width_px"]
+    assert usedBorderPx == config.maxBorderPx(repoStyle["line_width_px"]) < 24
+
+    frameDir, _, record = generateInto(tmp_path, loadMockInput(samplePhotoName))
+
+    assert record["source"] == "photo", record
+    alpha = readAlpha(frameDir / "frame_00.png")
+    assert not alpha[[0, -1], :].any() and not alpha[:, [0, -1]].any()  # 프레임 가장자리는 투명

@@ -22,6 +22,7 @@ from image_pipeline.config import ASSETS_DIR, loadPipelineConfig
 from image_pipeline.context import Deadline, StageContext, StageError
 from image_pipeline.processors import ai_image, cutout, edges, fetch, placeholder, render, svg
 from image_pipeline.record import DEBUG_DIR, FailReason, Record, Source, writeRecord
+from image_pipeline.styles import apply_style
 from shared.config import FRAMES_DIR
 from shared.schemas import (
     FRAME_COUNT,
@@ -152,7 +153,7 @@ def _tryPath(source: Source, makeFrames, context: StageContext, record: Record):
 
 
 def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
-    """사진 → 배경 제거 → 선 → SVG → 스타일 → 프레임 → PNG. 스타일·효과는 아직 없다."""
+    """사진 → 배경 제거 → 선 → SVG → 스타일 → 프레임 → PNG. 프레임 효과는 아직 없다."""
     pipelineInput = context.pipelineInput
     if not pipelineInput.image_url:
         raise StageError("no_image", "image_url 없음")
@@ -179,7 +180,8 @@ def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
     context.saveDebug("edges", edges.drawLines(workImage, outline, lines))
     svgText = svg.contoursToSvg(outline, lines, workImage.width)
     context.saveDebugText("line", svgText, ".svg")
-    # TODO(#42): 그리기 전에 카테고리 스타일(색·흰 테두리)을 SVG에 입힌다.
+    svgText = apply_style.applyStyle(svgText, pipelineInput.category)
+    context.saveDebugText("style", svgText, ".svg")
     frame = render.renderSvg(svgText)
     context.saveDebug("frame", frame)
     # TODO(#43): 흔들림·선 그리기 효과로 프레임마다 다른 그림을 만든다.
