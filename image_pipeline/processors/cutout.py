@@ -122,7 +122,8 @@ def cleanCutout(cutImage: Image.Image) -> Image.Image:
         raise StageError("cutout_too_small", "배경 제거 뒤 남은 대상이 없음")
     # 덩어리는 픽셀 수가 아니라 투명도의 합으로 고른다. 넓게 퍼진 옅은 안개보다
     # 불투명한 대상이 남게 하려는 것.
-    # TODO(#45): 막대그래프처럼 떨어진 조각이 여러 개인 대상은 한 조각만 남는다. 품질 검사에서 다룬다.
+    # 주의: 막대그래프·군중처럼 떨어진 조각이 여러 개인 대상은 한 조각만 남는다. 남긴 조각의 비율이
+    # 작으면 quality.measureCutout의 mainPieceRatio로 품질 점수를 깎는다.
     alphaSums = np.bincount(labels.ravel(), weights=alpha.ravel(), minlength=count)
     largest = 1 + int(np.argmax(alphaSums[1:]))
     largestMask = labels == largest
