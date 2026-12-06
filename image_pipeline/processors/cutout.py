@@ -1,6 +1,6 @@
 """② rembg 배경 제거·마스크 정리, ③ 인물 실루엣.
 
-순서: removeBackground → cleanCutout → (인물이면) makeSilhouette
+순서: removeBackground → cleanCutout → (인물이고 pipeline.json의 person_silhouette가 켜져 있으면) makeSilhouette
 """
 
 import logging
@@ -188,6 +188,7 @@ def _runRembg(photo: Image.Image, session) -> Image.Image:
 def makeSilhouette(cleanImage: Image.Image) -> Image.Image:
     """인물(object_type=person)은 대상 안을 한 가지 색으로 채워 얼굴 세부를 지운다.
 
+    pipeline.json의 person_silhouette가 켜져 있을 때만 generate()가 부른다(기본은 꺼서 인물도 선으로 그림).
     cleanCutout 결과(대상은 불투명, 나머지는 투명)를 받는다. 가장자리 잔털은 다듬는다.
     색은 style.json의 silhouette_color. 색 설정이 잘못되면 StageError(internal).
     결과의 투명한 곳은 cleanCutout처럼 (0, 0, 0, 0)이다.

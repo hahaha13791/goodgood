@@ -168,12 +168,13 @@ def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
     context.saveDebug("cutout", cutImage)
     cleanImage = cutout.cleanCutout(cutImage)
     context.saveDebug("clean", cleanImage)
-    if pipelineInput.object_type == "person":
-        # 실제 인물의 얼굴을 그대로 그리지 않도록 바깥 모양만 남긴다
+    config = loadPipelineConfig()
+    if pipelineInput.object_type == "person" and config["person_silhouette"]:
+        # 실루엣은 얼굴 세부와 함께 무슨 장면인지(옷·연단·마이크)도 지워서 기본은 끄고
+        # 인물도 선으로 그린다. 얼굴을 그리지 않아야 할 때 켠다.
         cleanImage = cutout.makeSilhouette(cleanImage)
         context.saveDebug("silhouette", cleanImage)
     workImage = edges.toWorkImage(cleanImage)
-    config = loadPipelineConfig()
     outline = edges.simplifyLines(edges.findOutline(workImage), config["max_lines"])
     # 안쪽 선 개수는 findLines가 덩어리마다 가장 긴 선을 먼저 남기는 순서로 자른다
     lines = edges.simplifyLines(edges.findLines(edges.detectEdges(workImage), config["max_lines"]))

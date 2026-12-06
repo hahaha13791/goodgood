@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from PIL import Image, ImageDraw
 
-from image_pipeline import generate
+from image_pipeline import generate, generator
 from image_pipeline.config import loadStyle
 from image_pipeline.processors import cutout, edges, fetch, svg
 from shared.schemas import FRAME_SIZE_PX, PipelineInput
@@ -175,7 +175,10 @@ def test_generate_saves_edges_image(tmp_path):
         assert edgeImage.size == (WORK_PX, WORK_PX)
 
 
-def test_generate_person_edges_come_after_silhouette(tmp_path):
+def test_generate_person_edges_come_after_silhouette(tmp_path, monkeypatch):
+    turnedOn = {**generator.loadPipelineConfig(), "person_silhouette": True}
+    monkeypatch.setattr(generator, "loadPipelineConfig", lambda: turnedOn)
+
     meta = generate(PERSON_INPUT, framesDir=tmp_path / "frames", debugDir=tmp_path / "debug")
 
     names = sorted(path.name for path in (tmp_path / "debug" / meta.id).glob("*.png"))
