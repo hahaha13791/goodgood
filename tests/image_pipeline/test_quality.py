@@ -92,6 +92,30 @@ def test_close_up_cut_at_top_is_below_min_quality():
     assert quality.scoreSignals(signals) < MIN_QUALITY
 
 
+def test_half_transparent_subject_is_below_min_quality():
+    # 본회의장·전시장처럼 무엇이 대상인지 배경 제거가 확신하지 못하면 대상 대부분이 반투명하게 남는다
+    unsure = makeCutout(
+        [("ellipse", (120, 70, 280, 230), 255), ("ellipse", (130, 80, 270, 220), 120)]
+    )
+
+    signals = quality.measureCutout(unsure)
+
+    assert signals.softRatio > CONFIG["quality_max_soft_ratio"]
+    assert quality.scoreSignals(signals) < MIN_QUALITY
+
+
+def test_soft_edge_of_clear_subject_passes():
+    # 확신한 대상도 가장자리는 조금 반투명하다. 이 정도는 괜찮다
+    clear = makeCutout(
+        [("ellipse", (110, 60, 290, 240), 120), ("ellipse", (120, 70, 280, 230), 255)]
+    )
+
+    signals = quality.measureCutout(clear)
+
+    assert 0 < signals.softRatio < CONFIG["quality_max_soft_ratio"]
+    assert quality.scoreSignals(signals) >= MIN_QUALITY
+
+
 def test_small_extra_piece_does_not_lower_score():
     # 배경 제거가 남긴 작은 티끌은 cleanCutout이 버리므로 점수도 거의 그대로다
     score = quality.scoreCutout(
@@ -106,30 +130,31 @@ def test_small_extra_piece_does_not_lower_score():
 
 def test_signal_at_limit_scores_half():
     atLimit = [
-        CutoutSignals(CONFIG["quality_max_wide_ratio"], 1.0, 0.0),
-        CutoutSignals(1.0, CONFIG["quality_min_main_piece_ratio"], 0.0),
-        CutoutSignals(1.0, 1.0, CONFIG["quality_max_top_touch_ratio"]),
+        CutoutSignals(CONFIG["quality_max_wide_ratio"], 1.0, 0.0, 0.0),
+        CutoutSignals(1.0, CONFIG["quality_min_main_piece_ratio"], 0.0, 0.0),
+        CutoutSignals(1.0, 1.0, CONFIG["quality_max_top_touch_ratio"], 0.0),
+        CutoutSignals(1.0, 1.0, 0.0, CONFIG["quality_max_soft_ratio"]),
     ]
 
-    assert [quality.scoreSignals(signals) for signals in atLimit] == pytest.approx([0.5] * 3)
+    assert [quality.scoreSignals(signals) for signals in atLimit] == pytest.approx([0.5] * 4)
 
 
 def test_worst_signal_decides_score():
-    good = CutoutSignals(wideRatio=1.0, mainPieceRatio=1.0, topTouchRatio=0.0)
-    oneBad = CutoutSignals(wideRatio=1.0, mainPieceRatio=0.3, topTouchRatio=0.0)
+    good = CutoutSignals(wideRatio=1.0, mainPieceRatio=1.0, topTouchRatio=0.0, softRatio=0.0)
+    oneBad = CutoutSignals(wideRatio=1.0, mainPieceRatio=0.3, topTouchRatio=0.0, softRatio=0.0)
 
     assert quality.scoreSignals(good) == 1.0
     assert quality.scoreSignals(oneBad) < MIN_QUALITY
 
 
 def test_score_stays_between_zero_and_one():
-    extreme = CutoutSignals(wideRatio=50.0, mainPieceRatio=0.0, topTouchRatio=1.0)
+    extreme = CutoutSignals(wideRatio=50.0, mainPieceRatio=0.0, topTouchRatio=1.0, softRatio=1.0)
 
     assert quality.scoreSignals(extreme) == 0.0
 
 
 def test_limits_come_from_pipeline_json(monkeypatch):
-    signals = CutoutSignals(wideRatio=2.0, mainPieceRatio=1.0, topTouchRatio=0.0)
+    signals = CutoutSignals(wideRatio=2.0, mainPieceRatio=1.0, topTouchRatio=0.0, softRatio=0.0)
     assert quality.scoreSignals(signals) < MIN_QUALITY
 
     monkeypatch.setattr(

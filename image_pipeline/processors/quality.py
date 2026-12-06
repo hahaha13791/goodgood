@@ -1,8 +1,9 @@
 """⑩ 배경을 지운 대상에 품질 점수 매기기.
 
-그림으로 만들었을 때 무엇인지 알아보기 어려울 대상을 0~1 점수로 잡는다. 실제 기사 사진(12/6)에서
-알아보기 어려웠던 것은 셋이었다: 전경·건물·간판처럼 옆으로 넓은 것, 군중처럼 여러 조각으로 나뉜 것,
-얼굴 클로즈업처럼 사진 위쪽에서 잘린 것. 신호마다 0~1로 바꾸고 가장 낮은 값을 점수로 쓴다.
+그림으로 만들었을 때 무엇인지 알아보기 어려울 대상을 0~1 점수로 잡는다. 실제 기사 사진에서
+알아보기 어려웠던 것은 넷이었다: 전경·간판처럼 옆으로 넓은 것, 군중처럼 여러 조각으로 나뉜 것,
+얼굴 클로즈업처럼 사진 위쪽에서 잘린 것, 본회의장·전시장처럼 무엇이 대상인지 배경 제거가 확신하지
+못해 반투명하게 남긴 것. 신호마다 0~1로 바꾸고 가장 낮은 값을 점수로 쓴다.
 신호가 pipeline.json의 기준값과 같으면 0.5가 되게 바꾸므로, min_quality가 0.5이면 신호 하나라도
 기준을 넘으면 미달이다.
 
@@ -22,6 +23,8 @@ from image_pipeline.context import StageError
 # 사진 위쪽 테두리에서 이 두께 안에 대상이 있으면 닿았다고 본다.
 # rembg 마스크 가장자리가 한두 px 안쪽에서 끝나는 경우가 있어서 1px보다 넉넉히 본다.
 TOP_BAND_PX = 3
+# 투명도가 이 값(255가 완전 불투명) 이상이면 배경 제거가 대상이라고 확신한 곳으로 본다
+SURE_ALPHA = 230
 # 옆으로 넓음 점수가 1이 되는 가로 ÷ 세로(정사각형, 이보다 세로로 길면 모두 1)
 BEST_WIDE_RATIO = 1.0
 # 옆으로 넓음 점수가 0이 되는 가로 ÷ 세로. pipeline.json의 quality_max_wide_ratio는 이보다 작아야 한다
@@ -41,10 +44,12 @@ class CutoutSignals:
     mainPieceRatio: float
     # 사진 위쪽 테두리 중 대상이 닿은 길이의 비율
     topTouchRatio: float
+    # 남긴 덩어리 중 반투명(SURE_ALPHA 미만)한 곳의 비율
+    softRatio: float
 
 
 def measureCutout(cutImage: Image.Image) -> CutoutSignals:
-    """배경 제거 결과에서 신호 세 개를 잰다. 남은 대상이 없으면 StageError(cutout_too_small)."""
+    """배경 제거 결과에서 신호 네 개를 잰다. 남은 대상이 없으면 StageError(cutout_too_small)."""
     config = loadPipelineConfig()
     alpha = np.asarray(cutImage.convert("RGBA"))[..., 3]
     mask = (alpha >= config["cutout_alpha_threshold"]).astype(np.uint8)
@@ -58,16 +63,18 @@ def measureCutout(cutImage: Image.Image) -> CutoutSignals:
     width = stats[largest, cv2.CC_STAT_WIDTH]
     height = stats[largest, cv2.CC_STAT_HEIGHT]
     topBand = labels[:TOP_BAND_PX] == largest
+    keptAlpha = alpha[labels == largest]
     return CutoutSignals(
         wideRatio=float(width / height),
         # 비율도 투명도의 합으로 센다. 넓이로 세면 cleanCutout이 버리는 옅은 안개가 점수를 깎는다.
         mainPieceRatio=float(alphaSums[largest] / alphaSums[1:].sum()),
         topTouchRatio=float(topBand.any(axis=0).mean()),
+        softRatio=float((keptAlpha < SURE_ALPHA).mean()),
     )
 
 
 def scoreSignals(signals: CutoutSignals) -> float:
-    """신호 세 개를 0~1 점수로. 신호마다 기준값에서 0.5가 되게 바꾼 것 중 가장 낮은 값."""
+    """신호 네 개를 0~1 점수로. 신호마다 기준값에서 0.5가 되게 바꾼 것 중 가장 낮은 값."""
     config = loadPipelineConfig()
     score = min(
         _toScore(
@@ -75,6 +82,7 @@ def scoreSignals(signals: CutoutSignals) -> float:
         ),
         _toScore(signals.mainPieceRatio, 1.0, config["quality_min_main_piece_ratio"], 0.0),
         _toScore(signals.topTouchRatio, 0.0, config["quality_max_top_touch_ratio"], 1.0),
+        _toScore(signals.softRatio, 0.0, config["quality_max_soft_ratio"], 1.0),
     )
     return round(score, SCORE_DECIMALS)
 

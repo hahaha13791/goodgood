@@ -15,6 +15,7 @@
   "quality_max_wide_ratio": 1.8,
   "quality_min_main_piece_ratio": 0.6,
   "quality_max_top_touch_ratio": 0.1,
+  "quality_max_soft_ratio": 0.45,
   "rembg_model": "u2net",
   "cutout_alpha_threshold": 20,
   "min_cutout_ratio": 0.02,
