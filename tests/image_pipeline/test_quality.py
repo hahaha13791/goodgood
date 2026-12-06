@@ -1,15 +1,24 @@
-"""배경 제거 결과 품질 점수(quality.measureCutout·scoreSignals·scoreCutout) 시험."""
+"""배경 제거 결과 품질 점수(quality.measureCutout·scoreSignals·scoreCutout)와 generate()의 품질 검사 시험."""
+
+import json
+import threading
+import time
 
 import pytest
 from PIL import Image, ImageDraw
 
+from image_pipeline import generate, generator
 from image_pipeline.config import loadPipelineConfig
 from image_pipeline.context import StageError
-from image_pipeline.processors import cutout, fetch, quality
+from image_pipeline.processors import cutout, edges, fetch, quality
 from image_pipeline.processors.quality import CutoutSignals
+from shared.schemas import PipelineInput
 
 CONFIG = loadPipelineConfig()
 MIN_QUALITY = CONFIG["min_quality"]
+SNOWMAN_INPUT = PipelineInput(
+    id="06a87cd6e52b2d42", category="life", image_url="shared/mock/photos/snowman.jpg"
+)
 
 
 def makeCutout(shapes, size=(400, 300)) -> Image.Image:
@@ -181,3 +190,108 @@ def test_real_cutout_of_every_sample_passes_quality(samplePhotoName, realRembg):
     score = quality.scoreCutout(cutout.removeBackground(photo))
 
     assert score >= MIN_QUALITY
+
+
+# ── generate()에서 품질 미달은 다음 대체로
+
+
+def runGenerate(tmp_path):
+    """눈사람 목업으로 generate()를 돌려 내부 기록, 중간 결과 폴더, 프레임 폴더를 돌려준다."""
+    meta = generate(SNOWMAN_INPUT, framesDir=tmp_path / "frames", debugDir=tmp_path / "debug")
+    debugDir = tmp_path / "debug" / meta.id
+    record = json.loads((debugDir / "result.json").read_text(encoding="utf-8"))
+    frameDir = tmp_path / "frames" / meta.frame_dir.removeprefix("generated/frames/")
+    return record, debugDir, frameDir
+
+
+def wideRembg(photo, session):
+    """도시 전경처럼 옆으로 넓은 띠만 남기는 가짜 배경 제거."""
+    mask = Image.new("L", photo.size, 0)
+    width, height = photo.size
+    mask.paste(255, (int(width * 0.05), int(height * 0.45), int(width * 0.95), int(height * 0.6)))
+    return mask
+
+
+def test_generate_records_quality_of_passing_photo(tmp_path):
+    record, _, _ = runGenerate(tmp_path)
+
+    assert record["source"] == "photo"
+    assert record["quality"] >= MIN_QUALITY
+
+
+def test_generate_sends_low_quality_photo_to_next_fallback(tmp_path, monkeypatch):
+    monkeypatch.setattr(cutout, "_runRembg", wideRembg)
+
+    record, debugDir, frameDir = runGenerate(tmp_path)
+
+    assert record["photo_error"] == "low_quality"
+    # AI 이미지는 아직 없어서(#44) 기본 그림으로 끝난다
+    assert record["source"] == "default"
+    assert record["quality"] < MIN_QUALITY
+    assert not list(debugDir.glob("*_line.svg"))  # 선 그림을 그리지 않았다
+    assert len(list(frameDir.glob("frame_*.png"))) == 6
+
+
+def test_generate_survives_quality_check_error(tmp_path, monkeypatch):
+    def brokenScore(cutImage):
+        raise RuntimeError("품질 검사 고장")
+
+    monkeypatch.setattr(quality, "scoreCutout", brokenScore)
+
+    record, _, frameDir = runGenerate(tmp_path)
+
+    assert record["photo_error"] == "internal"
+    assert record["source"] == "default"
+    assert record["quality"] is None
+    assert len(list(frameDir.glob("frame_*.png"))) == 6
+
+
+def test_generate_follows_min_quality(tmp_path, monkeypatch):
+    # 기준을 1보다 높이면 아무리 좋은 사진도 미달이다. 기준은 pipeline.json에서 읽는다.
+    realConfig = loadPipelineConfig()
+    monkeypatch.setattr(
+        "image_pipeline.generator.loadPipelineConfig", lambda: {**realConfig, "min_quality": 1.1}
+    )
+
+    record, _, _ = runGenerate(tmp_path)
+
+    assert record["photo_error"] == "low_quality"
+    assert record["quality"] == 1.0
+
+
+def test_generate_judges_by_recorded_score(tmp_path, monkeypatch):
+    # 가로 632 ÷ 세로 351 = 1.8006 띠: 점수 0.49987을 셋째 자리까지 쓰면 0.5라 기록대로 통과한다
+    def barelyWideRembg(photo, session):
+        mask = Image.new("L", photo.size, 0)
+        mask.paste(255, (4, 60, 636, 411))
+        return mask
+
+    monkeypatch.setattr(cutout, "_runRembg", barelyWideRembg)
+
+    record, _, _ = runGenerate(tmp_path)
+
+    assert record["quality"] == MIN_QUALITY
+    assert record["source"] == "photo"
+
+
+def test_generate_keeps_quality_when_later_stage_times_out(tmp_path, monkeypatch):
+    workEnded = threading.Event()
+    realToWorkImage = edges.toWorkImage
+
+    def slowToWorkImage(cleanImage):
+        try:
+            time.sleep(2.0)  # 품질 검사를 마친 뒤 선 찾기 단계에서 시간 예산을 넘긴다
+            return realToWorkImage(cleanImage)
+        finally:
+            workEnded.set()
+
+    monkeypatch.setattr(generator, "GENERATE_TIMEOUT_SEC", 1.7)
+    monkeypatch.setattr(generator, "SAVE_RESERVE_SEC", 0.2)
+    monkeypatch.setattr(edges, "toWorkImage", slowToWorkImage)
+
+    record, _, frameDir = runGenerate(tmp_path)
+
+    assert record["photo_error"] == "timeout"
+    assert record["quality"] == 1.0  # 시간이 넘기 전에 매긴 점수는 남는다
+    assert len(list(frameDir.glob("frame_*.png"))) == 6
+    assert workEnded.wait(timeout=5)
