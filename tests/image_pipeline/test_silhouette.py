@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from PIL import Image, ImageColor, ImageDraw
 
-from image_pipeline import generate
+from image_pipeline import generate, generator
 from image_pipeline.context import StageError
 from image_pipeline.processors import cutout
 from shared.mock import MOCK_DIR
@@ -105,7 +105,24 @@ def test_bad_color_setting_is_internal(colorText, monkeypatch):
     assert errorInfo.value.reason == "internal"
 
 
-def test_generate_makes_silhouette_for_person(tmp_path):
+@pytest.fixture
+def silhouetteOn(monkeypatch):
+    """pipeline.json의 person_silhouette을 켠 것처럼 한다."""
+    turnedOn = {**generator.loadPipelineConfig(), "person_silhouette": True}
+    monkeypatch.setattr(generator, "loadPipelineConfig", lambda: turnedOn)
+
+
+def test_generate_draws_person_with_lines_by_default(tmp_path):
+    # 실루엣은 무슨 장면인지(옷·연단·마이크)도 지워서, 기본은 인물도 사물처럼 안쪽 선까지 그린다
+    meta = generate(PERSON_INPUT, framesDir=tmp_path / "frames", debugDir=tmp_path / "debug")
+
+    debugDir = tmp_path / "debug" / meta.id
+    assert not list(debugDir.glob("*_silhouette.png"))
+    lineSvg = next(debugDir.glob("*_line.svg")).read_text(encoding="utf-8")
+    assert '<g class="lines"' in lineSvg and "<path" in lineSvg.split('<g class="lines"')[1]
+
+
+def test_generate_makes_silhouette_for_person(tmp_path, silhouetteOn):
     meta = generate(PERSON_INPUT, framesDir=tmp_path / "frames", debugDir=tmp_path / "debug")
 
     debugDir = tmp_path / "debug" / meta.id
@@ -113,7 +130,7 @@ def test_generate_makes_silhouette_for_person(tmp_path):
         assert opaqueColors(silhouette) == {silhouetteColor()}
 
 
-def test_generate_skips_silhouette_for_thing(tmp_path):
+def test_generate_skips_silhouette_for_thing(tmp_path, silhouetteOn):
     meta = generate(THING_INPUT, framesDir=tmp_path / "frames", debugDir=tmp_path / "debug")
 
     debugDir = tmp_path / "debug" / meta.id

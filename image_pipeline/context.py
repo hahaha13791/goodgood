@@ -44,12 +44,14 @@ class Deadline:
 
 @dataclass
 class StageContext:
-    """단계들이 함께 받는 것: 입력, 남은 시간, 중간 이미지 폴더."""
+    """단계들이 함께 받는 것: 입력, 남은 시간, 중간 이미지 폴더, 품질 점수."""
 
     pipelineInput: PipelineInput
     deadline: Deadline
     debugDir: Path
     stepCount: int = 0
+    # 사진 경로가 매긴 품질 점수(0~1). generate()가 C 내부 기록(result.json)으로 옮긴다
+    quality: float | None = None
 
     def checkTime(self) -> None:
         """시간 예산을 넘겼으면 StageError(timeout)로 멈춘다. 단계 사이마다 부른다.

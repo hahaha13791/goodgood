@@ -20,7 +20,16 @@ from PIL import Image
 
 from image_pipeline.config import ASSETS_DIR, loadPipelineConfig
 from image_pipeline.context import Deadline, StageContext, StageError
-from image_pipeline.processors import ai_image, cutout, edges, fetch, placeholder, render, svg
+from image_pipeline.processors import (
+    ai_image,
+    cutout,
+    edges,
+    fetch,
+    placeholder,
+    quality,
+    render,
+    svg,
+)
 from image_pipeline.record import DEBUG_DIR, FailReason, Record, Source, writeRecord
 from image_pipeline.styles import apply_style
 from shared.config import FRAMES_DIR
@@ -102,7 +111,8 @@ def _generate(pipelineInput: PipelineInput, framesDir: Path, debugDir: Path) -> 
 def _runWithDeadline(context: StageContext, record: Record) -> list[Image.Image] | None:
     """사진 → AI 경로를 시간 예산 안에서 돌린다. 시간이 넘으면 기다리지 않고 None."""
 
-    # 주의: 작업 스레드는 자기 기록(attemptRecord)에만 쓴다. 시간이 넘은 뒤에 스레드가 끝나도
+    # 주의: 작업 스레드는 자기 기록(attemptRecord)과 context.quality에만 쓰고, 여기서 한 번만
+    # record로 옮긴다. 시간이 넘은 뒤에 스레드가 끝나도
     # 이미 저장한 기록·프레임을 건드리지 않게 하려는 것.
     attemptRecord = Record(id=record.id, source="default")
 
@@ -123,10 +133,12 @@ def _runWithDeadline(context: StageContext, record: Record) -> list[Image.Image]
         record.ai_error = attemptRecord.ai_error or (
             "timeout" if attemptRecord.photo_error else None
         )
+        record.quality = context.quality
         return None
     record.source = attemptRecord.source
     record.photo_error = attemptRecord.photo_error
     record.ai_error = attemptRecord.ai_error
+    record.quality = context.quality
     return frames
 
 
@@ -153,7 +165,10 @@ def _tryPath(source: Source, makeFrames, context: StageContext, record: Record):
 
 
 def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
-    """사진 → 배경 제거 → 선 → SVG → 스타일 → 프레임 → PNG. 프레임 효과는 아직 없다."""
+    """사진 → 배경 제거 → 품질 검사 → 선 → SVG → 스타일 → 프레임 → PNG. 프레임 효과는 아직 없다.
+
+    품질 점수가 pipeline.json의 min_quality 미만이면 StageError(low_quality)로 다음 대체로 넘긴다.
+    """
     pipelineInput = context.pipelineInput
     if not pipelineInput.image_url:
         raise StageError("no_image", "image_url 없음")
@@ -168,12 +183,18 @@ def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
     context.saveDebug("cutout", cutImage)
     cleanImage = cutout.cleanCutout(cutImage)
     context.saveDebug("clean", cleanImage)
-    if pipelineInput.object_type == "person":
-        # 실제 인물의 얼굴을 그대로 그리지 않도록 바깥 모양만 남긴다
+    config = loadPipelineConfig()
+    # 점수는 셋째 자리까지라(quality.SCORE_DECIMALS) 기록에 남는 값으로 그대로 판단한다
+    context.quality = quality.scoreCutout(cutImage)
+    if context.quality < config["min_quality"]:
+        # 넓은 장면·군중·클로즈업처럼 그려도 무엇인지 알아보기 어려운 대상은 다음 대체로 넘긴다
+        raise StageError("low_quality", f"알아보기 어려운 대상: 품질 점수 {context.quality:.3f}")
+    if pipelineInput.object_type == "person" and config["person_silhouette"]:
+        # 실루엣은 얼굴 세부와 함께 무슨 장면인지(옷·연단·마이크)도 지워서 기본은 끄고
+        # 인물도 선으로 그린다. 얼굴을 그리지 않아야 할 때 켠다.
         cleanImage = cutout.makeSilhouette(cleanImage)
         context.saveDebug("silhouette", cleanImage)
     workImage = edges.toWorkImage(cleanImage)
-    config = loadPipelineConfig()
     outline = edges.simplifyLines(edges.findOutline(workImage), config["max_lines"])
     # 안쪽 선 개수는 findLines가 덩어리마다 가장 긴 선을 먼저 남기는 순서로 자른다
     lines = edges.simplifyLines(edges.findLines(edges.detectEdges(workImage), config["max_lines"]))
