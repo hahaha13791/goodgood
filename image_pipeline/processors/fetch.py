@@ -111,7 +111,8 @@ def checkPhoto(photo: Image.Image) -> None:
     if colorPixelRatio < config["min_color_pixel_ratio"]:
         raise StageError("bad_image", f"흑백 사진: 색 있는 픽셀 {colorPixelRatio:.1%}")
 
-    # TODO(#45): 가장자리가 부드러운 로고와 JPEG 로고는 색 개수로 못 거른다. 품질 검사에서 다시 본다.
+    # 주의: 가장자리가 부드러운 로고와 JPEG 로고는 색 개수로 못 거른다. 품질 검사(#45)도 거르지 않는다.
+    # 실제 기사 사진에서 회사 로고는 알아볼 수 있는 그림이 되었다(docs/quality_check.md).
     uniqueColors = len(np.unique(pixels.reshape(-1, 3), axis=0))
     if uniqueColors < config["min_unique_colors"]:
         raise StageError("bad_image", f"로고 같은 이미지: 색 {uniqueColors}가지")

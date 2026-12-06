@@ -648,7 +648,7 @@ def makeSmoothLogo() -> Image.Image:
 
 
 @pytest.mark.xfail(
-    reason="가장자리가 부드러운 로고는 색 개수로 못 거름. 품질 검사(#45)에서 다룸", strict=True
+    reason="가장자리가 부드러운 로고는 색 개수로 못 거름(fetch.checkPhoto의 주의 참고)", strict=True
 )
 def test_check_rejects_smooth_logo():
     with pytest.raises(StageError):
