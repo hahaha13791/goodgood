@@ -90,13 +90,15 @@ def maxBorderPx(lineWidthPx: int) -> int:
     """사진 그림의 흰 테두리가 프레임 밖으로 잘리지 않는 가장 굵은 값(프레임 px).
 
     cleanCutout은 대상의 긴 변 × cutout_margin_ratio만큼 사방에 여백을 둔다. 프레임에서는
-    프레임 × 비율 ÷ (1 + 2 × 비율)(지금 약 21.3px)이고, 바깥 선 절반 + 흰 테두리 + 번지는 몫이
-    이보다 좁아야 한다. 지금 선 굵기 6px이면 16px까지다.
+    프레임 × 비율 ÷ (1 + 2 × 비율)(지금 약 21.3px)이고, 바깥 선 절반 + 흰 테두리 + 번지는 몫 +
+    살랑임(sway_px, 선이 바깥으로 밀리는 양)이 이보다 좁아야 한다. 지금 선 굵기 6px, 살랑임 3px이면 13px까지다.
     """
-    ratio = loadPipelineConfig()["cutout_margin_ratio"]
+    config = loadPipelineConfig()
+    ratio = config["cutout_margin_ratio"]
     marginPx = FRAME_SIZE_PX * ratio / (1 + 2 * ratio)
+    usedPx = lineWidthPx / 2 + EDGE_BLEED_PX + config["sway_px"]
     # 여백보다 "좁아야" 하므로, 딱 맞는 정수일 때도 1을 뺀다
-    return max(0, math.ceil(marginPx - lineWidthPx / 2 - EDGE_BLEED_PX) - 1)
+    return max(0, math.ceil(marginPx - usedPx) - 1)
 
 
 def _readStyleFile(stylePath: Path) -> dict:

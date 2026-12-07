@@ -35,5 +35,6 @@
   "line_simplify_px": 1.5,
   "line_smooth_iterations": 1,
   "line_smooth_px": 4,
-  "max_lines": 40
+  "max_lines": 40,
+  "sway_px": 3
 }

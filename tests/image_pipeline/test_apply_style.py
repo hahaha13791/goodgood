@@ -113,12 +113,14 @@ def test_max_border_is_widest_that_fits_in_cutout_margin(lineWidthPx):
     # cleanCutout은 대상의 긴 변 × cutout_margin_ratio만큼 사방에 여백을 둔다. 프레임에서는
     # 프레임 × 비율 ÷ (1 + 2 × 비율). 선 절반 + 흰 테두리가 이보다 넓으면 프레임 밖으로 잘린다.
     # 번지는 몫(EDGE_BLEED_PX)까지 더해야 한다. 흰 테두리 18px은 이 몫 없이는 들어가지만
-    # 진짜 목업 사진에서 프레임 끝이 잘렸다.
-    ratio = loadPipelineConfig()["cutout_margin_ratio"]
+    # 진짜 목업 사진에서 프레임 끝이 잘렸다. 살랑임(sway_px)만큼 선이 바깥으로 밀리는 것도 더한다.
+    pipelineConfig = loadPipelineConfig()
+    ratio = pipelineConfig["cutout_margin_ratio"]
     marginPx = FRAME_SIZE_PX * ratio / (1 + 2 * ratio)
 
     def fits(borderPx: int) -> bool:
-        return lineWidthPx / 2 + borderPx + EDGE_BLEED_PX < marginPx
+        usedPx = lineWidthPx / 2 + borderPx + EDGE_BLEED_PX + pipelineConfig["sway_px"]
+        return usedPx < marginPx
 
     limitPx = config.maxBorderPx(lineWidthPx)
     assert fits(limitPx) or limitPx == 0

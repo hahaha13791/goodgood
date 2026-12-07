@@ -2,6 +2,7 @@
 
 import base64
 import json
+import math
 import subprocess
 import sys
 import textwrap
@@ -13,16 +14,19 @@ import pytest
 from PIL import Image
 
 from image_pipeline import config, generate
-from image_pipeline.config import EDGE_BLEED_PX, loadStyle
+from image_pipeline.config import EDGE_BLEED_PX, loadPipelineConfig, loadStyle
 from image_pipeline.processors import edges, render
 from shared.config import ROOT
 from shared.mock import MOCK_DIR
 from shared.schemas import FRAME_COUNT, FRAME_SIZE_PX, PipelineInput
 
-# 프레임에서 선 굵기의 절반 + 흰 테두리 + 크기를 바꿀 때 번지는 몇 px. 대상에서 이보다 먼 곳은
-# 투명해야 한다.
+# 프레임에서 선 굵기의 절반 + 흰 테두리 + 크기를 바꿀 때 번지는 몇 px + 살랑임으로 밀리는 양.
+# 대상에서 이보다 먼 곳은 투명해야 한다.
 OUTSIDE_MARGIN_PX = (
-    loadStyle()["line_width_px"] // 2 + loadStyle()["border_width_px"] + EDGE_BLEED_PX
+    loadStyle()["line_width_px"] // 2
+    + loadStyle()["border_width_px"]
+    + EDGE_BLEED_PX
+    + math.ceil(loadPipelineConfig()["sway_px"])
 )
 # 대상 안에서 면·선으로 덮여야 하는 비율. 가장자리 몇 px는 부드럽게 그려져 반투명일 수 있다.
 MIN_FILLED_RATIO = 0.95
@@ -162,25 +166,36 @@ def loadSubjectMask(debugDir: Path) -> np.ndarray:
 
 
 def assertDrawnOnlyOnSubject(frameDir: Path, debugDir: Path) -> None:
-    """대상에서 먼 곳은 모두 투명하고, 대상 자리는 거의 다 채워졌는지 본다."""
+    """프레임 6장 모두 대상에서 먼 곳은 투명하고, 대상 자리는 거의 다 채워졌는지 본다."""
     subject = loadSubjectMask(debugDir)
     kernelSizePx = 2 * OUTSIDE_MARGIN_PX + 1
     nearSubject = cv2.dilate(
         subject.astype(np.uint8), np.ones((kernelSizePx, kernelSizePx), np.uint8)
     )
-    alpha = readAlpha(frameDir / "frame_00.png")
-    assert not alpha[nearSubject == 0].any()  # 대상에서 먼 곳은 모두 투명
-    assert (alpha[subject] == 255).mean() > MIN_FILLED_RATIO  # 대상 자리는 면으로 채워짐
+    framePaths = sorted(frameDir.glob("frame_*.png"))
+    assert len(framePaths) == FRAME_COUNT
+    for framePath in framePaths:
+        alpha = readAlpha(framePath)
+        assert not alpha[nearSubject == 0].any(), framePath.name  # 대상에서 먼 곳은 모두 투명
+        # 대상 자리는 면으로 채워짐
+        assert (alpha[subject] == 255).mean() > MIN_FILLED_RATIO, framePath.name
 
 
-def test_generate_photo_article_makes_six_same_frames(tmp_path):
+def assertFrameEdgesTransparent(frameDir: Path) -> None:
+    """흰 테두리가 프레임 밖으로 잘리지 않음: 6장 모두 프레임 가장자리 한 줄이 투명."""
+    for framePath in sorted(frameDir.glob("frame_*.png")):
+        alpha = readAlpha(framePath)
+        assert not alpha[[0, -1], :].any() and not alpha[:, [0, -1]].any(), framePath.name
+
+
+def test_generate_photo_article_makes_six_swaying_frames(tmp_path):
     frameDir, debugDir, record = generateInto(tmp_path, loadMockInput("snowman"))
 
     assert record["source"] == "photo"
     framePaths = sorted(frameDir.glob("frame_*.png"))
     assert len(framePaths) == FRAME_COUNT
-    # 흔들림 효과(#43)가 생기기 전에는 같은 그림 6장
-    assert len({path.read_bytes() for path in framePaths}) == 1
+    # 살랑임 효과(#43)로 6장이 모두 다른 그림
+    assert len({path.read_bytes() for path in framePaths}) == FRAME_COUNT
     alpha = readAlpha(framePaths[0])
     assert alpha.max() == 255  # 그림이 있음
     assert alpha.min() == 0  # 투명한 곳도 있음
@@ -215,9 +230,7 @@ def test_real_photo_articles_end_as_photo_frames(samplePhotoName, realRembg, tmp
 
     assert record["source"] == "photo", record
     assertDrawnOnlyOnSubject(frameDir, debugDir)
-    alpha = readAlpha(frameDir / "frame_00.png")
-    # 흰 테두리가 프레임 밖으로 잘리지 않음: 프레임 가장자리 한 줄은 모두 투명
-    assert not alpha[[0, -1], :].any() and not alpha[:, [0, -1]].any()
+    assertFrameEdgesTransparent(frameDir)
 
 
 def test_real_photo_frames_keep_too_thick_border_inside(
@@ -236,5 +249,4 @@ def test_real_photo_frames_keep_too_thick_border_inside(
     frameDir, _, record = generateInto(tmp_path, loadMockInput(samplePhotoName))
 
     assert record["source"] == "photo", record
-    alpha = readAlpha(frameDir / "frame_00.png")
-    assert not alpha[[0, -1], :].any() and not alpha[:, [0, -1]].any()  # 프레임 가장자리는 투명
+    assertFrameEdgesTransparent(frameDir)
