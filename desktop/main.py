@@ -8,6 +8,7 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 
+from desktop.feed.recent_news import RecentNewsStore
 from desktop.feed.scheduler import NewsScheduler
 from desktop.main_window import MainWindow
 from desktop.settings.settings_store import loadSettings
@@ -44,7 +45,8 @@ def main() -> int:
         framesDir = _MOCK_DIR / "frames" / Path(article.frames_url).name
     app = QApplication([sys.argv[0], *qtArgs])
     settings = loadSettings()
-    window = MainWindow(settings, serverUrl=args.server_url)
+    recentNews = RecentNewsStore()
+    window = MainWindow(settings, serverUrl=args.server_url, recentNews=recentNews)
     scheduler = NewsScheduler(window, args.server_url) if framesDir is None else None
     tray = SystemTray(app, window, scheduler=scheduler)
     tray.settingsRequested.connect(window.showSettings)
