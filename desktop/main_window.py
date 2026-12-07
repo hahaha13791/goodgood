@@ -65,14 +65,19 @@ class MainWindow(QMainWindow):
         self._overlayWindow.frameAvailabilityChanged.connect(self.overlayControlsChanged)
         # 독립 창인 오버레이는 앱이 종료될 마지막 창을 결정하지 않는다.
         self._overlayWindow.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
-        self._presentation = OverlayPresentation(self._overlayWindow, self)
+        self._presentation = OverlayPresentation(
+            self._overlayWindow, self, screenId=settings.overlay_screen_id
+        )
         self._presentation.finished.connect(self._finishNewsDisplay)
         self._article: NextItem | None = None
         self._scheduledArticle: NextItem | None = None
         self._newsCard = NewsCard()
         self._newsCard.openRequested.connect(self._openCurrentArticle)
-        self._newsHover = NewsHover(self._overlayWindow, self._newsCard, self)
+        self._newsHover = NewsHover(
+            self._overlayWindow, self._newsCard, self, displayWorkArea=self._presentation.workArea
+        )
         self._newsHover.hoverChanged.connect(self._setHoverPaused)
+        self._presentation.workAreaChanged.connect(self._newsHover.refreshPosition)
         if not settings.show_over_other_windows:
             self._setShowOverOtherWindows(False)
 
@@ -246,6 +251,8 @@ class MainWindow(QMainWindow):
         self._presentation.useStaticImage()
         self._article = None
         self._newsHover.setArticle(None)
+        if self._overlayWindow.isVisible():
+            self._presentation.start()
         return True
 
     def updateNewsFrames(self, directory: str | Path, article: NextItem | None = None) -> bool:
@@ -319,6 +326,7 @@ class MainWindow(QMainWindow):
             self.hideOverlay()
         if previousSettings.show_over_other_windows != settings.show_over_other_windows:
             self._setShowOverOtherWindows(settings.show_over_other_windows)
+        self._presentation.setScreenId(settings.overlay_screen_id)
         self._syncOverlayRestrictions()
         dialog.accept()
 
