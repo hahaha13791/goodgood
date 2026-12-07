@@ -20,8 +20,7 @@ def setShortDeadline(monkeypatch, seconds: float) -> None:
 
 
 def readRecord(debugDir, meta) -> dict:
-    folderName = meta.frame_dir.removeprefix("generated/frames/")
-    return json.loads((debugDir / folderName / "result.json").read_text(encoding="utf-8"))
+    return json.loads((debugDir / meta.id / "result.json").read_text(encoding="utf-8"))
 
 
 def loadPipelineInputs() -> list[PipelineInput]:
@@ -229,10 +228,10 @@ def failSaveInto(monkeypatch, shouldFail) -> None:
 
 
 def test_folder_failure_returns_prepared_default_folder(tmp_path, monkeypatch):
-    def brokenFolder(framesDir, articleId):
+    def brokenFolder(framesDir, debugDir, articleId):
         raise OSError("폴더를 만들 수 없음")
 
-    monkeypatch.setattr(generator, "_newFrameDir", brokenFolder)
+    monkeypatch.setattr(generator, "_newArticleFolder", brokenFolder)
     pipelineInput = loadPipelineInputs()[0]
 
     meta = generate(pipelineInput, framesDir=tmp_path / "frames", debugDir=tmp_path / "debug")

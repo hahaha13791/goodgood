@@ -2,6 +2,8 @@
 
 대체 순서: 기사 사진 → (사진 실패 시) Claude가 그린 그림 → 카테고리 기본 그림.
 어떤 입력이 와도 예외를 밖으로 내지 않고, frame_dir에 frame_00.png~frame_05.png를 둔다.
+사진 그림은 기사 폴더 generated/frames/{id}에, 여러 기사가 같이 쓰는 AI 그림과 기본 그림은
+generated/frames/library/ 아래 공용 폴더에 둔다(docs/default_frames.md).
 어느 경로로 나왔는지·실패 이유는 FrameMeta가 아니라 C 내부 기록(record.py)에만 남긴다.
 
 실행: python -m image_pipeline.generator --input shared/mock/pipeline_inputs.json
@@ -10,8 +12,9 @@
 import argparse
 import json
 import logging
-import os
+import shutil
 import time
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from pathlib import Path
@@ -45,7 +48,7 @@ from shared.schemas.frames import FRAMES_PREFIX
 
 logger = logging.getLogger(__name__)
 
-# 기본 그림을 읽고 저장하는 데 남겨 두는 시간. 사진·AI 경로는 나머지 시간 안에 끝나야 한다.
+# 프레임(또는 기본 그림)과 기록을 저장하는 데 남겨 두는 시간. 사진·AI 경로는 나머지 시간 안에 끝나야 한다.
 SAVE_RESERVE_SEC = 5
 
 
@@ -53,8 +56,11 @@ SAVE_RESERVE_SEC = 5
 # 그 뒤에 줄을 서므로, 무거운 단계 두 개가 동시에 돌지 않는다.
 _WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="image-pipeline")
 
-# 기사 폴더에 저장하지 못했을 때 대신 돌려주는 공용 폴더: generated/frames/library/default_{category}
+# 여러 기사가 같이 가리키는 공용 폴더가 모이는 곳: generated/frames/library/default_life, …/robot_tech
 LIBRARY_FOLDER = "library"
+FRAME_NAMES = tuple(f"frame_{index:02d}.png" for index in range(FRAME_COUNT))
+# 같은 이름 뒤에 붙이는 번호의 끝. 여기까지 다 찼으면 어딘가 잘못된 것이라 멈춘다
+MAX_FOLDER_NUMBER = 999
 
 
 def generate(
@@ -64,14 +70,8 @@ def generate(
     try:
         return _generate(pipelineInput, framesDir, debugDir)
     except Exception:
-        logger.exception("%s 기사 폴더에 프레임을 저장하지 못함", pipelineInput.id)
-    # 기사 폴더를 못 쓰면 미리 준비해 둔 공용 기본 그림 폴더를 돌려준다. 프레임 6장이 들어 있다.
-    folderName = _defaultFolderName(pipelineInput)
-    if not _prepareDefaultFolder(framesDir, pipelineInput):
-        # 주의: 공용 폴더도 없고 새로 쓸 수도 없는 경우다(디스크 전체를 못 씀). C가 더 할 수 있는
-        # 일이 없어서 예외 없이 경로만 돌려준다. 이때는 이 경로에 프레임이 없다.
-        logger.error("%s 공용 기본 그림 폴더도 준비하지 못함: %s", pipelineInput.id, folderName)
-    return _makeMeta(pipelineInput, folderName)
+        logger.exception("%s 처리 중 예외, 기본 그림으로", pipelineInput.id)
+    return _makeMeta(pipelineInput, _shareDefaultFrames(framesDir, pipelineInput))
 
 
 def _generate(pipelineInput: PipelineInput, framesDir: Path, debugDir: Path) -> FrameMeta:
@@ -79,30 +79,33 @@ def _generate(pipelineInput: PipelineInput, framesDir: Path, debugDir: Path) -> 
     startTime = time.monotonic()
     record = Record(id=pipelineInput.id, source="default")
     # 저장이 될 때 공용 기본 그림 폴더를 미리 만들어 둔다. 나중에 저장이 막혀도 돌려줄 곳이 생긴다.
-    _prepareDefaultFolder(framesDir, pipelineInput)
-    folderName, frameDir = _newFrameDir(framesDir, pipelineInput.id)
+    _shareDefaultFrames(framesDir, pipelineInput)
+    articleFolder = _newArticleFolder(framesDir, debugDir, pipelineInput.id)
     context = StageContext(
         pipelineInput=pipelineInput,
         deadline=Deadline(GENERATE_TIMEOUT_SEC - SAVE_RESERVE_SEC),
-        debugDir=debugDir / folderName,
+        debugDir=debugDir / articleFolder,
     )
 
+    folderName = None
     frames = _runWithDeadline(context, record)
-    if frames is None:
-        frames = _loadDefaultFrames(pipelineInput)
+    if frames is not None:
+        try:
+            folderName = _storeFrames(
+                framesDir, pipelineInput, record.source, articleFolder, frames
+            )
+        except Exception:
+            logger.exception("%s 프레임 저장 실패, 기본 그림으로", pipelineInput.id)
+            _markSaveFailed(record)
+    if folderName is None:
+        # 주의: 위에서 미리 만든 이름을 그대로 쓰지 않는다. 그때 저장이 잠깐 막혔으면 빈 경로가 나간다
+        folderName = _shareDefaultFrames(framesDir, pipelineInput)
 
     meta = _makeMeta(pipelineInput, folderName)
-    try:
-        _saveFrames(frameDir, meta.frameNames(), frames)
-    except Exception:
-        logger.exception("%s 프레임 저장 실패, 기본 그림으로 다시 저장", pipelineInput.id)
-        _markSaveFailed(record)
-        _saveFrames(frameDir, meta.frameNames(), _loadDefaultFrames(pipelineInput))
-    (frameDir / "meta.json").write_text(meta.model_dump_json(indent=2) + "\n", encoding="utf-8")
-
+    record.frame_dir = meta.frame_dir
     record.elapsed_sec = round(time.monotonic() - startTime, 2)
     try:
-        writeRecord(record, folderName, debugDir)
+        writeRecord(record, articleFolder, debugDir)
     except Exception:
         # 주의: 내부 기록은 C만 보는 확인용이다. 못 써도 만든 프레임은 그대로 돌려준다.
         logger.exception("%s 내부 기록 저장 실패", pipelineInput.id)
@@ -200,9 +203,7 @@ def _makeFromAi(context: StageContext) -> list[Image.Image]:
     품질 점수도 매기지 않는다. 기사 사진에 섞인 넓은 장면·군중을 거르는 기준이라, 기차처럼
     옆으로 긴 물건 하나만 그린 그림까지 떨어뜨린다.
     """
-    pipelineInput = context.pipelineInput
-    names = [pipelineInput.object_en, *pipelineInput.object_candidates]
-    objectName = next((name for name in names if name), "")
+    objectName = _objectName(context.pipelineInput)
     if not objectName:
         raise StageError("no_image", "그릴 사물 이름 없음")
     timeoutSec = min(loadPipelineConfig()["ai_timeout_sec"], context.deadline.remaining())
@@ -211,6 +212,12 @@ def _makeFromAi(context: StageContext) -> list[Image.Image]:
     cleanImage = cutout.centerDrawing(drawing)
     context.saveDebug("clean", cleanImage)
     return _drawFrames(context, cleanImage)
+
+
+def _objectName(pipelineInput: PipelineInput) -> str:
+    """AI에게 그리게 할 사물 이름: 대표 사물, 비었으면 첫 후보. 모두 비었으면 빈 문자열."""
+    names = [pipelineInput.object_en, *pipelineInput.object_candidates]
+    return next((name for name in names if name), "")
 
 
 def _drawFrames(context: StageContext, cleanImage: Image.Image) -> list[Image.Image]:
@@ -257,10 +264,90 @@ def _loadDefaultFrames(pipelineInput: PipelineInput) -> list[Image.Image]:
         return placeholder.drawFrames(pipelineInput.category, FRAME_COUNT)
 
 
-def _saveFrames(frameDir: Path, fileNames: list[str], frames: list[Image.Image]) -> None:
-    """프레임을 frame_00.png … 로 쓴다. 장수가 맞지 않으면 ValueError."""
-    for fileName, frame in zip(fileNames, frames, strict=True):
-        frame.convert("RGBA").resize((FRAME_SIZE_PX, FRAME_SIZE_PX)).save(frameDir / fileName)
+def _storeFrames(
+    framesDir: Path,
+    pipelineInput: PipelineInput,
+    source: Source,
+    articleFolder: str,
+    frames: list[Image.Image],
+) -> str:
+    """사진·AI 경로가 만든 프레임을 저장하고 폴더 이름을 돌려준다."""
+    if source == "ai":
+        # 같은 사물은 저장해 둔 그림을 다시 쓰므로(ai_image.py) 카테고리 색까지 같으면 프레임도 같다
+        sharedName = "_".join([*_objectName(pipelineInput).split(), pipelineInput.category])
+        return _shareFrames(framesDir, f"{LIBRARY_FOLDER}/{sharedName}", frames)
+    # 사진은 사물이 같아도 기사마다 달라서 같이 쓰지 않는다
+    frameDir = framesDir / articleFolder
+    _saveNewFolder(frameDir, [_toFrameFormat(frame) for frame in frames])
+    metaText = _makeMeta(pipelineInput, articleFolder).model_dump_json(indent=2) + "\n"
+    try:
+        (frameDir / "meta.json").write_text(metaText, encoding="utf-8")
+    except OSError:
+        # 사람이 폴더를 열어 볼 때 쓰는 파일이다. 못 써도 다 그린 프레임은 그대로 쓴다
+        logger.warning("meta.json 저장 실패: %s", frameDir, exc_info=True)
+    return articleFolder
+
+
+def _shareDefaultFrames(framesDir: Path, pipelineInput: PipelineInput) -> str:
+    """카테고리 기본 그림이 든 공용 폴더 이름. 예: library/default_life. 예외를 내지 않는다."""
+    baseName = f"{LIBRARY_FOLDER}/default_{pipelineInput.category}"
+    try:
+        return _shareFrames(framesDir, baseName, _loadDefaultFrames(pipelineInput))
+    except Exception:
+        # 주의: 디스크에 쓸 수 없는 경우다. 처음 만든 폴더(번호 없음)가 온전하면 예전 기본 그림이라도 나가고,
+        # 아니면 이 경로에 프레임 6장이 없다. C가 더 할 수 있는 일이 없어서 경로만 돌려준다.
+        logger.exception("%s 공용 기본 그림 폴더 준비 실패: %s", pipelineInput.id, baseName)
+        return baseName
+
+
+def _shareFrames(framesDir: Path, baseName: str, frames: list[Image.Image]) -> str:
+    """frames와 같은 그림이 든 공용 폴더 이름. 없으면 새로 만든다: {baseName}, 그다음 {baseName}_2 …
+
+    주의: 그림이 바뀌어도 있던 폴더는 고치지 않는다. 다른 기사가 가리키고 있고, 앱도 받은 그림을 폴더
+    이름으로 저장해 두어서 이름이 같으면 예전 그림이 계속 나온다.
+    """
+    frames = [_toFrameFormat(frame) for frame in frames]
+    for folderName in _numberedNames(baseName):
+        folderDir = framesDir / folderName
+        if _hasSameFrames(folderDir, frames):
+            return folderName
+        if not folderDir.exists():
+            _saveNewFolder(folderDir, frames)
+            return folderName
+    raise RuntimeError(f"새 공용 폴더를 만들 수 없음: {baseName}")
+
+
+def _hasSameFrames(folderDir: Path, frames: list[Image.Image]) -> bool:
+    """folderDir의 6장이 frames와 픽셀까지 같은지. 빠졌거나 깨진 장이 있으면 False."""
+    try:
+        for fileName, frame in zip(FRAME_NAMES, frames, strict=True):
+            # 주의: 끝이 조금 잘린 PNG도 픽셀은 다 읽힌다. 서버와 앱은 거절하므로 파일이 온전한지 먼저 본다
+            with Image.open(folderDir / fileName) as saved:
+                saved.verify()
+            with Image.open(folderDir / fileName) as saved:
+                if saved.mode != frame.mode or saved.tobytes() != frame.tobytes():
+                    return False
+    except Exception:
+        # Pillow는 깨진 파일 종류에 따라 OSError 말고도 여러 예외를 낸다. 어느 쪽이든 다시 쓸 수 없다
+        return False
+    return True
+
+
+def _saveNewFolder(folderDir: Path, frames: list[Image.Image]) -> None:
+    """새 폴더를 만들어 규격에 맞춘 frames를 frame_00.png … 로 쓴다. 이미 있는 폴더이거나 장수가 다르면 예외."""
+    folderDir.mkdir(parents=True)
+    try:
+        for fileName, frame in zip(FRAME_NAMES, frames, strict=True):
+            frame.save(folderDir / fileName)
+    except Exception:
+        # 방금 만들어서 아직 아무도 가리키지 않는 폴더라 지워도 된다
+        shutil.rmtree(folderDir, ignore_errors=True)
+        raise
+
+
+def _toFrameFormat(frame: Image.Image) -> Image.Image:
+    """프레임 규격(256px RGBA)으로 맞춘다."""
+    return frame.convert("RGBA").resize((FRAME_SIZE_PX, FRAME_SIZE_PX))
 
 
 def _makeMeta(pipelineInput: PipelineInput, folderName: str) -> FrameMeta:
@@ -272,34 +359,6 @@ def _makeMeta(pipelineInput: PipelineInput, folderName: str) -> FrameMeta:
     )
 
 
-def _defaultFolderName(pipelineInput: PipelineInput) -> str:
-    """공용 기본 그림 폴더 이름. 예: library/default_life"""
-    return f"{LIBRARY_FOLDER}/default_{pipelineInput.category}"
-
-
-def _prepareDefaultFolder(framesDir: Path, pipelineInput: PipelineInput) -> bool:
-    """공용 기본 그림 폴더에 프레임 6장이 있게 한다. 준비됐으면 True. 예외를 내지 않는다."""
-    fileNames = _makeMeta(pipelineInput, pipelineInput.id).frameNames()
-    folderDir = framesDir / _defaultFolderName(pipelineInput)
-    try:
-        if all((folderDir / fileName).is_file() for fileName in fileNames):
-            return True
-        # 주의: 옆의 임시 폴더에 다 쓴 뒤 옮긴다. 쓰다 만 폴더를 B나 앱이 읽지 않게 하려는 것.
-        tempDir = folderDir.with_name(f"{folderDir.name}.tmp{os.getpid()}")
-        tempDir.mkdir(parents=True, exist_ok=True)
-        _saveFrames(tempDir, fileNames, _loadDefaultFrames(pipelineInput))
-        if folderDir.exists():
-            for fileName in fileNames:
-                os.replace(tempDir / fileName, folderDir / fileName)
-            tempDir.rmdir()
-        else:
-            tempDir.rename(folderDir)
-        return True
-    except Exception:
-        logger.exception("%s 공용 기본 그림 폴더 준비 실패: %s", pipelineInput.id, folderDir)
-        return False
-
-
 def _markSaveFailed(record: Record) -> None:
     """사진·AI로 만든 프레임을 저장하지 못했을 때 기록을 기본 그림으로 고친다."""
     if record.source == "photo":
@@ -309,21 +368,22 @@ def _markSaveFailed(record: Record) -> None:
     record.source = "default"
 
 
-def _newFrameDir(framesDir: Path, articleId: str) -> tuple[str, Path]:
-    """아직 없는 새 폴더를 만든다: {id}, 그다음 {id}_2, {id}_3 …
+def _newArticleFolder(framesDir: Path, debugDir: Path, articleId: str) -> str:
+    """이 기사가 처음 쓰는 폴더 이름: {id}, 그다음 {id}_2, {id}_3 … 프레임과 중간 결과에 같이 쓴다.
 
-    한 번 만든 폴더는 다른 기사가 가리키고 있을 수 있어서 고치거나 지우지 않는다.
+    프레임 폴더는 사진 그림이 나왔을 때만 생긴다. 그래서 중간 결과 폴더까지 봐야 앞의 기록과 섞이지 않는다.
     """
-    framesDir.mkdir(parents=True, exist_ok=True)
-    for number in range(1, 1000):
-        folderName = articleId if number == 1 else f"{articleId}_{number}"
-        frameDir = framesDir / folderName
-        try:
-            frameDir.mkdir()
-        except FileExistsError:
-            continue
-        return folderName, frameDir
+    for folderName in _numberedNames(articleId):
+        if not (framesDir / folderName).exists() and not (debugDir / folderName).exists():
+            return folderName
     raise RuntimeError(f"새 프레임 폴더를 만들 수 없음: {articleId}")
+
+
+def _numberedNames(baseName: str) -> Iterator[str]:
+    """baseName, baseName_2, baseName_3 …"""
+    yield baseName
+    for number in range(2, MAX_FOLDER_NUMBER + 1):
+        yield f"{baseName}_{number}"
 
 
 def main() -> None:

@@ -1,6 +1,6 @@
 """단계들이 같이 쓰는 것: 단계 실패(StageError), 남은 시간, 중간 이미지 저장.
 
-중간 이미지는 generated/debug/{프레임 폴더 이름}/01_input.png, 02_cutout.png … 처럼 남겨서
+중간 이미지는 generated/debug/{id}/01_input.png, 02_cutout.png … 처럼 남겨서
 어느 단계에서 망가졌는지 눈으로 바로 찾는다.
 """
 
