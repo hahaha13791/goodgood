@@ -233,16 +233,28 @@ def test_recent_news_uses_one_dialog_and_opens_without_live_article_event(
         assert menu is not None
         action = _findAction(menu, "최근 본 뉴스")
         action.trigger()
-        dialog = mainWindow.findChild(RecentNewsDialog)
-        assert dialog is not None and dialog.isVisible() and not mainWindow.isVisible()
+        (dialog,) = (
+            widget for widget in qtApp.topLevelWidgets() if isinstance(widget, RecentNewsDialog)
+        )
+        assert dialog.parentWidget() is None
+        assert dialog.isVisible() and not mainWindow.isVisible()
         rows = dialog.findChild(QListWidget, "recentNewsList")
         assert rows is not None and rows.count() == 0
 
         store.recordArticle(article)
         mainWindow.recentNewsChanged.emit()
         assert rows.count() == 1
+
+        mainWindow.show()
+        mainWindow.showMinimized()
+        qtApp.processEvents()
+        assert mainWindow.isMinimized() and dialog.isVisible() and not dialog.isMinimized()
         action.trigger()
-        assert mainWindow.findChildren(RecentNewsDialog) == [dialog]
+        openedDialogs = [
+            widget for widget in qtApp.topLevelWidgets() if isinstance(widget, RecentNewsDialog)
+        ]
+        assert openedDialogs == [dialog]
+        assert mainWindow.isMinimized() and dialog.isVisible()
 
         openButton = dialog.findChild(QPushButton, "openRecentNews")
         assert openButton is not None

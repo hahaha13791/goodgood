@@ -147,7 +147,8 @@ class SystemTray(QObject):
         if self._recentNews is None:
             return
         if self._recentNewsDialog is None:
-            self._recentNewsDialog = RecentNewsDialog(self._recentNews, self._window)
+            # 메인 창을 최소화해도 Windows가 최근 뉴스 창을 함께 숨기지 않게 한다.
+            self._recentNewsDialog = RecentNewsDialog(self._recentNews)
         else:
             self._recentNewsDialog.refreshEntries()
         self._recentNewsDialog.showNormal()
