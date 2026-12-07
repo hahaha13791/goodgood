@@ -1,4 +1,4 @@
-"""사진을 못 쓸 때 Claude가 그린 그림(ai_image.py): 요청 모양, 실패 이유, 프레임까지 잇기.
+"""사진을 못 쓸 때 Claude가 그린 그림(ai_image.py): 요청 모양, 실패 이유, 다시 쓰기, 프레임까지 잇기.
 
 진짜 API는 부르지 않는다. 내 컴퓨터(127.0.0.1)에 띄운 가짜 서버가 Claude처럼 답한다.
 """
@@ -331,6 +331,76 @@ def test_second_drawing_stays_inside_total_time(fakeClaude):
     assert time.monotonic() - startTime < 2
 
 
+# ── 다시 쓰기 ──
+
+
+def test_same_object_is_drawn_once(fakeClaude, monkeypatch):
+    first = ai_image.drawObject("soccer ball", TIMEOUT_SEC)
+    monkeypatch.delenv(ai_image.KEY_NAME)  # 저장해 둔 그림은 키가 없어도 쓴다
+
+    second = ai_image.drawObject("soccer ball", TIMEOUT_SEC)
+
+    assert len(fakeClaude.requests) == 1
+    assert second.tobytes() == first.tobytes()
+    assert [path.name for path in ai_image.SAVE_DIR.iterdir()] == ["soccer_ball.svg"]
+
+
+def test_other_object_is_drawn_again(fakeClaude):
+    ai_image.drawObject("ball", TIMEOUT_SEC)
+    ai_image.drawObject("soccer ball", TIMEOUT_SEC)
+
+    assert len(fakeClaude.requests) == 2
+
+
+@pytest.mark.parametrize("path", ["M0 0 H9", "M0 0 H512 V512 H0 Z", "L"])
+def test_failed_drawing_is_not_saved(fakeClaude, path):
+    """못 쓸 그림을 저장하면 그 사물은 파일을 지울 때까지 계속 기본 그림이 된다."""
+    wrongText = json.dumps({"shapes": [{"d": path, "fill": "#223344"}]})
+    fakeClaude.firstTexts = [wrongText, wrongText]
+    with pytest.raises(StageError):
+        ai_image.drawObject("robot", TIMEOUT_SEC)
+
+    ai_image.drawObject("robot", TIMEOUT_SEC)
+
+    assert len(fakeClaude.requests) == 3
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        b"",
+        b"<svg",
+        b"\xff\xfe",
+        b"<svg><text>hi</text></svg>",
+        b'<svg xmlns="http://www.w3.org/2000/svg"></svg>',  # 읽히지만 아무것도 없음
+    ],
+)
+def test_broken_saved_drawing_is_replaced(fakeClaude, broken):
+    ai_image.SAVE_DIR.mkdir()
+    (ai_image.SAVE_DIR / "robot.svg").write_bytes(broken)
+
+    ai_image.drawObject("robot", TIMEOUT_SEC)
+    ai_image.drawObject("robot", TIMEOUT_SEC)
+
+    assert len(fakeClaude.requests) == 1
+
+
+def test_drawing_is_used_even_if_it_cannot_be_saved(fakeClaude):
+    ai_image.SAVE_DIR.write_bytes(b"")  # 폴더 자리에 파일이 있어 저장할 수 없다
+
+    drawing = ai_image.drawObject("robot", TIMEOUT_SEC)
+
+    assert drawing.getbbox() is not None
+
+
+def test_failed_save_leaves_no_temp_file(fakeClaude):
+    (ai_image.SAVE_DIR / "robot.svg").mkdir(parents=True)  # 파일 자리에 폴더가 있어 옮길 수 없다
+
+    ai_image.drawObject("robot", TIMEOUT_SEC)
+
+    assert [path.name for path in ai_image.SAVE_DIR.iterdir()] == ["robot.svg"]
+
+
 # ── 프레임까지 ──
 
 
@@ -386,6 +456,16 @@ def test_good_photo_does_not_call(fakeClaude, tmp_path):
 
     assert record["source"] == "photo"
     assert fakeClaude.requests == []
+
+
+def test_second_article_with_same_object_reuses_drawing(fakeClaude, tmp_path):
+    first = loadInput("9ccf09229f5bec78")
+    second = first.model_copy(update={"id": "0" * 16, "category": "life"})
+
+    records = [runGenerate(item, tmp_path)[0] for item in (first, second)]
+
+    assert [record["source"] for record in records] == ["ai", "ai"]
+    assert len(fakeClaude.requests) == 1
 
 
 def test_slow_claude_ends_with_default_in_time(fakeClaude, tmp_path, monkeypatch):

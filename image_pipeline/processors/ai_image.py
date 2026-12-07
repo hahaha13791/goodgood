@@ -2,14 +2,17 @@
 
 Claude는 사진을 만들지 못하고 글만 쓴다. 그래서 사물을 색칠한 도형(SVG 경로와 색) 목록으로 받아 투명
 배경에 그린다. 결과는 어차피 선 그림이라 사진이 아니어도 되고, 배경을 지울 필요도 없다.
+한 번 그린 사물은 generated/ai_drawings/{이름}.svg에 두고 다시 쓴다. 마음에 들지 않으면 그 파일만 지운다.
 키는 .env의 ANTHROPIC_API_KEY에만 두고 os.getenv로 읽는다. 키가 없으면 부르지 않는다.
 모델·시간 제한 등은 pipeline.json의 ai_*, 고른 이유는 docs/ai_image.md.
 """
 
 import asyncio
+import contextlib
 import logging
 import os
 import re
+from pathlib import Path
 
 from PIL import Image
 from pydantic import BaseModel, Field, ValidationError
@@ -17,9 +20,11 @@ from pydantic import BaseModel, Field, ValidationError
 from image_pipeline.config import loadPipelineConfig
 from image_pipeline.context import Deadline, StageError
 from image_pipeline.processors import cutout, render
+from shared.config import ROOT
 
 logger = logging.getLogger(__name__)
 
+SAVE_DIR = ROOT / "generated" / "ai_drawings"
 KEY_NAME = "ANTHROPIC_API_KEY"
 # 키에 쓸 수 있는 글자: 빈칸과 줄바꿈을 뺀 영어·숫자·기호
 KEY_PATTERN = re.compile(r"[!-~]+")
@@ -85,11 +90,17 @@ class Drawing(BaseModel):
 def drawObject(objectName: str, timeoutSec: float) -> Image.Image:
     """objectName(영어 소문자 명사)을 Claude가 그린 투명 배경 그림(DRAWING_PX 정사각형).
 
+    전에 그린 사물이면 저장해 둔 그림을 쓰고 Claude를 부르지 않는다(키가 없어도 된다).
     받은 그림을 쓸 수 없으면 남은 시간 안에서 한 번만 더 그린다.
     키가 없거나 Claude가 그리지 못하면 StageError(no_image), timeoutSec 안에 못 받으면 timeout,
     받은 것을 그릴 수 없으면 bad_image, 그린 것이 너무 작거나 배경까지 칠했으면 cutout.checkDrawing의 이유,
     anthropic을 설치하지 않았으면 internal.
     """
+    # 이름은 영어 소문자와 빈칸 하나뿐이라(공통 스키마) 파일 이름으로 써도 겹치거나 다른 폴더로 나가지 않는다
+    savedPath = SAVE_DIR / f"{objectName.replace(' ', '_')}.svg"
+    savedDrawing = _loadSaved(savedPath)
+    if savedDrawing is not None:
+        return savedDrawing
     key = os.getenv(KEY_NAME, "").strip()
     if not key:
         raise StageError("no_image", f"{KEY_NAME} 없음")
@@ -98,18 +109,47 @@ def drawObject(objectName: str, timeoutSec: float) -> Image.Image:
         raise StageError("no_image", f"{KEY_NAME}에 쓸 수 없는 글자가 있음")
     deadline = Deadline(timeoutSec)
     try:
-        return _drawNew(objectName, key, deadline.remaining())
+        svgText, drawing = _drawNew(objectName, key, deadline.remaining())
     except StageError as error:
         if error.reason not in REDRAW_REASONS or deadline.expired():
             raise
         # 같은 사물도 답이 매번 다르다. 실제로 10번에 1번꼴로 모양이 약속과 달랐다(docs/ai_image.md)
         logger.warning("%s 그림을 쓸 수 없어 한 번 더 그림: %s", objectName, error)
-        return _drawNew(objectName, key, deadline.remaining())
+        svgText, drawing = _drawNew(objectName, key, deadline.remaining())
+    # 주의: 쓸 수 있는 그림만 저장한다. 빈 그림을 저장하면 그 사물은 파일을 지울 때까지 기본 그림이 된다
+    _save(savedPath, svgText)
+    return drawing
 
 
-def _drawNew(objectName: str, key: str, timeoutSec: float) -> Image.Image:
-    """Claude에게 새로 받은 그림."""
-    return _render(_toSvg(_requestDrawing(objectName, key, timeoutSec)))
+def _drawNew(objectName: str, key: str, timeoutSec: float) -> tuple[str, Image.Image]:
+    """Claude에게 새로 받은 그림의 (SVG, 그린 이미지)."""
+    svgText = _toSvg(_requestDrawing(objectName, key, timeoutSec))
+    return svgText, _render(svgText)
+
+
+def _loadSaved(savedPath: Path) -> Image.Image | None:
+    """저장해 둔 그림. 없거나 쓸 수 없으면 None(다시 그린다)."""
+    if not savedPath.is_file():
+        return None
+    try:
+        return _render(savedPath.read_text(encoding="utf-8"))
+    except (StageError, OSError, ValueError):
+        logger.warning("저장한 그림을 쓸 수 없어 다시 그림: %s", savedPath, exc_info=True)
+        return None
+
+
+def _save(savedPath: Path, svgText: str) -> None:
+    """다음에 다시 쓰게 저장한다. 못 써도 이번 그림은 그대로 쓴다."""
+    # 주의: 옆의 임시 파일에 다 쓴 뒤 옮긴다. 쓰다가 꺼져도 잘린 그림이 남지 않게 하려는 것.
+    tempPath = savedPath.with_suffix(f".tmp{os.getpid()}")
+    try:
+        savedPath.parent.mkdir(parents=True, exist_ok=True)
+        tempPath.write_text(svgText, encoding="utf-8")
+        os.replace(tempPath, savedPath)
+    except OSError:
+        logger.warning("그림을 저장하지 못함: %s", savedPath, exc_info=True)
+        with contextlib.suppress(OSError):
+            tempPath.unlink(missing_ok=True)
 
 
 def _requestDrawing(objectName: str, key: str, timeoutSec: float) -> Drawing:

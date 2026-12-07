@@ -80,9 +80,13 @@ def blockedLookups(blockInternet):
 
 
 @pytest.fixture(autouse=True)
-def noClaudeKey(monkeypatch):
-    """이 PC에 진짜 Claude 키가 있어도 테스트가 돈을 쓰지 않게 지운다. 필요한 테스트는 가짜 키를 넣는다."""
+def noClaude(monkeypatch, tmp_path):
+    """이 PC에 진짜 Claude 키나 저장해 둔 그림이 있어도 테스트가 쓰지 않게 한다.
+
+    Claude가 필요한 테스트는 가짜 키를 넣는다(test_ai_image.py의 fakeClaude).
+    """
     monkeypatch.delenv(ai_image.KEY_NAME, raising=False)
+    monkeypatch.setattr(ai_image, "SAVE_DIR", tmp_path / "ai_drawings")
 
 
 @pytest.fixture(autouse=True)

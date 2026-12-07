@@ -7,8 +7,9 @@
 
 기사 사진이 없거나 어느 단계에서든 실패하면, 대표 사물(`object_en`, 비었으면 첫 후보)을 Claude에게 그리게 해서 프레임 6장을 만든다. 이것도 안 되면 카테고리 기본 그림이 나온다.
 
-1. **Claude 부르기.** 사물을 색칠한 도형(SVG 경로와 색) 목록으로 받는다. Claude는 사진을 만들지 못하고 글만 쓰기 때문이다([공식 문서](https://platform.claude.com/docs/en/build-with-claude/vision)). 받은 그림을 쓸 수 없으면 남은 시간 안에서 한 번만 더 그리게 한다.
-2. **같은 단계로 그리기.** 도형을 투명 배경에 그린 뒤 선 찾기 → 카테고리 색 → 살랑임은 기사 사진과 똑같이 한다.
+1. **저장해 둔 그림 찾기.** `generated/ai_drawings/{이름}.svg`가 있으면 그대로 쓰고 Claude를 부르지 않는다. 키가 없는 PC에서도 쓸 수 있다.
+2. **Claude 부르기.** 사물을 색칠한 도형(SVG 경로와 색) 목록으로 받는다. Claude는 사진을 만들지 못하고 글만 쓰기 때문이다([공식 문서](https://platform.claude.com/docs/en/build-with-claude/vision)). 받은 그림을 쓸 수 없으면 남은 시간 안에서 한 번만 더 그리게 한다.
+3. **같은 단계로 그리기.** 도형을 투명 배경에 그린 뒤 선 찾기 → 카테고리 색 → 살랑임은 기사 사진과 똑같이 한다.
 
 기사 사진과 다른 점은 세 가지다.
 
@@ -28,12 +29,14 @@
 | 배경까지 칠함 | `low_quality` |
 | 키는 있는데 `anthropic`을 설치하지 않음, 그 밖의 예상 못 한 오류 | `internal` |
 
-`bad_image`, `cutout_too_small`, `low_quality`는 두 번 그려도 안 됐을 때다.
+`bad_image`, `cutout_too_small`, `low_quality`는 두 번 그려도 안 됐을 때다. 쓸 수 없는 그림은 저장하지 않는다.
 
 ## 쓰는 방법
 
 1. [Claude Console](https://platform.claude.com/settings/keys)에서 API 키를 만들고 `.env`의 `ANTHROPIC_API_KEY`에 넣는다. 키가 없으면 지금처럼 기본 그림이 나온다.
 2. `pip install -r requirements.txt` (`anthropic`이 새로 들어감)
+
+그림이 마음에 들지 않으면 `generated/ai_drawings/`에서 그 파일만 지운다. 다음에 그 사물이 나올 때 다시 그린다. 모델이나 지시문을 바꿨을 때도 저장해 둔 그림은 그대로이므로, 새로 그리려면 지워야 한다.
 
 ## 기준값
 
@@ -54,7 +57,7 @@
 | Google Nano Banana 2.1 | 약 $0.034 | 필요 | 무료 사용량에 이미지가 들어 있지 않음 |
 
 - Claude와 Recraft 가격은 공식 문서([Claude](https://platform.claude.com/docs/en/about-claude/pricing), [Recraft](https://www.recraft.ai/docs/api-reference/models/recraft-v4-1))에서, OpenAI 한 장 가격은 [공식 계산기를 옮긴 글](https://apidog.com/blog/gpt-image-2-5-flare-vs-sunburst-vs-gpt-image-2/)에서, Google 가격은 공식 문서를 요약한 값으로 확인했다(2026-12-07).
-- OpenAI와 Recraft가 한 장에 더 싸지만 Claude도 사물 100가지에 약 $1.3이다.
+- OpenAI와 Recraft가 한 장에 더 싸지만 Claude도 사물 100가지에 약 $1.3이고, 같은 사물은 한 번만 그린다.
 - Claude API는 무료분이 없고 $5부터 충전한다.
 
 ### Claude 모델 비교
@@ -86,7 +89,7 @@
 
 ## 한계
 
-- **비슷한 밝기끼리 붙으면 구분이 사라진다.** 밝기가 갈리는 곳만 선이 되므로, 위 의사처럼 팔과 가운이 모두 흰색이면 망토처럼 보인다.
+- **비슷한 밝기끼리 붙으면 구분이 사라진다.** 밝기가 갈리는 곳만 선이 되므로, 위 의사처럼 팔과 가운이 모두 흰색이면 망토처럼 보인다. 이런 그림은 파일을 지우고 다시 그리게 한다.
 - 서버를 켠 뒤 처음 부를 때는 `anthropic` 라이브러리를 불러오느라 몇 초 더 걸린다(개발 PC에서 4~9초). 이 시간도 `ai_timeout_sec`에 들어간다.
 - 시간 안에 못 받은 그림도 요금은 나올 수 있다.
 - 인터넷 주소 찾기(DNS)가 멈추면 `ai_timeout_sec`를 넘겨 기다릴 수 있다. 그래도 `generate()`는 60초 안에 기본 그림으로 끝난다.
