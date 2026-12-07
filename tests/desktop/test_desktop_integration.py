@@ -101,6 +101,8 @@ def runDesktop(
     appFactory = Mock(return_value=qtApp)
     monkeypatch.setattr(desktop_main, "QApplication", appFactory)
     monkeypatch.setattr(desktop_main, "loadSettings", lambda: loadSettings(configPath))
+    recentNews = desktop_main.RecentNewsStore(tmp_path / "recent_news.json")
+    monkeypatch.setattr(desktop_main, "RecentNewsStore", lambda: recentNews)
     monkeypatch.setattr(desktop_main.NewsScheduler, "start", lambda _scheduler: None)
 
     def run(flow: DesktopFlow, errorCode: int) -> None:

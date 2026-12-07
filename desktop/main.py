@@ -48,7 +48,7 @@ def main() -> int:
     recentNews = RecentNewsStore()
     window = MainWindow(settings, serverUrl=args.server_url, recentNews=recentNews)
     scheduler = NewsScheduler(window, args.server_url) if framesDir is None else None
-    tray = SystemTray(app, window, scheduler=scheduler)
+    tray = SystemTray(app, window, scheduler=scheduler, recentNews=recentNews)
     tray.settingsRequested.connect(window.showSettings)
     tray.start()
     hotkey = HotkeyManager(app, settings.toggle_hotkey, window.toggleOverlay)

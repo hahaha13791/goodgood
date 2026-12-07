@@ -5,8 +5,10 @@ import logging
 from PySide6.QtCore import QMetaObject, QObject, Qt, Signal, Slot
 from PySide6.QtWidgets import QApplication, QMenu, QStyle, QSystemTrayIcon
 
+from desktop.feed.recent_news import RecentNewsStore
 from desktop.feed.scheduler import ManualRequestOutcome, NewsScheduler
 from desktop.main_window import MainWindow
+from desktop.widgets.recent_news_dialog import RecentNewsDialog
 
 _LOGGER = logging.getLogger(__name__)
 _REQUEST_NOW_LABEL = "지금 뉴스 보기"
@@ -24,13 +26,20 @@ class SystemTray(QObject):
     settingsRequested = Signal()
 
     def __init__(
-        self, app: QApplication, window: MainWindow, *, scheduler: NewsScheduler | None = None
+        self,
+        app: QApplication,
+        window: MainWindow,
+        *,
+        scheduler: NewsScheduler | None = None,
+        recentNews: RecentNewsStore | None = None,
     ) -> None:
         """트레이를 준비하고 앱 종료 시 정리하도록 연결한다."""
         super().__init__()
         self._app = app
         self._window = window
         self._scheduler = scheduler
+        self._recentNews = recentNews
+        self._recentNewsDialog: RecentNewsDialog | None = None
         self._icon: QSystemTrayIcon | None = None
         self._menu: QMenu | None = None
         self._menuConnections: list[QMetaObject.Connection] = []
@@ -95,6 +104,9 @@ class SystemTray(QObject):
         requestNowAction = menu.addAction(_REQUEST_NOW_LABEL)
         if scheduler is not None:
             requestNowAction.triggered.connect(scheduler.requestNow)
+        if self._recentNews is not None:
+            menu.addAction("최근 본 뉴스", self._showRecentNews)
+            self._menuConnections.append(window.recentNewsChanged.connect(self._refreshRecentNews))
         pauseAction = menu.addAction("뉴스 표시 일시정지", window.pauseNewsDisplay)
         resumeAction = menu.addAction("뉴스 표시 재개", window.resumeNewsDisplay)
         menu.addSeparator()
@@ -129,8 +141,27 @@ class SystemTray(QObject):
         if self._icon is not None:
             self._icon.showMessage(_REQUEST_NOW_LABEL, _REQUEST_NOW_MESSAGES[outcome])
 
+    @Slot()
+    def _showRecentNews(self) -> None:
+        """메인 창을 열지 않고 저장된 최근 뉴스 창 하나를 보여 준다."""
+        if self._recentNews is None:
+            return
+        if self._recentNewsDialog is None:
+            self._recentNewsDialog = RecentNewsDialog(self._recentNews, self._window)
+        else:
+            self._recentNewsDialog.refreshEntries()
+        self._recentNewsDialog.showNormal()
+        self._recentNewsDialog.raise_()
+        self._recentNewsDialog.activateWindow()
+
+    @Slot()
+    def _refreshRecentNews(self) -> None:
+        """최근 뉴스 창이 열려 있으면 방금 저장한 기사도 목록에 반영한다."""
+        if self._recentNewsDialog is not None and self._recentNewsDialog.isVisible():
+            self._recentNewsDialog.refreshEntries()
+
     def _releaseResources(self) -> None:
-        """신호 연결을 해제하고 아이콘과 메뉴를 다음 Qt 이벤트에서 삭제한다."""
+        """신호 연결을 해제하고 트레이가 보유한 위젯을 정리한다."""
         # 창과 스케줄러는 트레이가 사라진 뒤에도 남을 수 있다.
         for connection in self._menuConnections:
             QObject.disconnect(connection)
@@ -143,6 +174,10 @@ class SystemTray(QObject):
             self._menu.hide()
             self._menu.deleteLater()
             self._menu = None
+        if self._recentNewsDialog is not None:
+            self._recentNewsDialog.close()
+            self._recentNewsDialog.deleteLater()
+            self._recentNewsDialog = None
 
     def _handleActivation(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         """트레이 아이콘을 더블클릭하면 메인 창을 연다."""
