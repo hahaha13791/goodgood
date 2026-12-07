@@ -47,7 +47,7 @@ class RecentNewsStore:
             return ()
 
     def recordArticle(self, article: NextItem, *, shownAt: datetime | None = None) -> None:
-        """표시한 기사 정보를 갱신하고 저장 실패는 호출부에 알린다."""
+        """방금 표시한 기사를 목록 맨 앞에 저장하고 저장 실패는 호출부에 알린다."""
         if shownAt is None:
             shownAt = datetime.now(UTC)
         if shownAt.utcoffset() is None:
@@ -137,16 +137,19 @@ def _parseEntry(row: object) -> RecentNewsEntry | None:
         return None
     try:
         shownAt = datetime.fromisoformat(shownAtText)
-        if shownAt.tzinfo is not None:
-            return RecentNewsEntry(articleId, title, source, url, shownAt.astimezone(UTC))
-    except (ValueError, OverflowError):
+        if shownAt.tzinfo is None:
+            return None
+        shownAt = shownAt.astimezone(UTC)
+        shownAt.astimezone()  # 목록에서 현지 시각으로 표시할 수 있는지 확인한다.
+    except (OSError, ValueError, OverflowError):
         return None
-    return None
+    return RecentNewsEntry(articleId, title, source, url, shownAt)
 
 
 def _latestEntries(entries: Iterable[RecentNewsEntry]) -> tuple[RecentNewsEntry, ...]:
+    """저장 순서를 유지하고 같은 ID는 처음 한 번만 남긴다."""
     latest: dict[str, RecentNewsEntry] = {}
-    for entry in sorted(entries, key=lambda entry: entry.shown_at, reverse=True):
+    for entry in entries:
         latest.setdefault(entry.id, entry)
         if len(latest) == _ENTRY_LIMIT:
             break

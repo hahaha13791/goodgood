@@ -1,12 +1,13 @@
 """최근 뉴스 기록의 로컬 저장, 정렬 및 복구 동작을 확인한다."""
 
 import json
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QLockFile
 
+from desktop.feed import recent_news
 from desktop.feed.recent_news import RECENT_NEWS_PATH, RecentNewsEntry, RecentNewsStore
 from desktop.settings.settings_store import CONFIG_PATH
 from shared.schemas import NextItem
@@ -73,8 +74,9 @@ def test_history_survives_a_new_store_and_clear(tmp_path: Path):
 
 
 def test_records_only_thirty_newest_and_refreshes_the_same_article(tmp_path: Path):
-    store = RecentNewsStore(tmp_path / "data" / "recent_news.json")
-    for index in reversed(range(35)):
+    historyPath = tmp_path / "data" / "recent_news.json"
+    store = RecentNewsStore(historyPath)
+    for index in range(35):
         store.recordArticle(_article(index), shownAt=_FIRST_SHOWN_AT + timedelta(minutes=index))
 
     entries = store.loadEntries()
@@ -82,13 +84,22 @@ def test_records_only_thirty_newest_and_refreshes_the_same_article(tmp_path: Pat
 
     previous = _article(5, title="업데이트한 제목", source="새 언론사")
     article = previous.model_copy(update={"url": "https://example.com/updated"})
-    shownAt = _FIRST_SHOWN_AT + timedelta(hours=1)
+    shownAt = _FIRST_SHOWN_AT - timedelta(hours=1)
     store.recordArticle(article, shownAt=shownAt)
-    entries = store.loadEntries()
+    entries = RecentNewsStore(historyPath).loadEntries()
     assert entries[0] == RecentNewsEntry(
         article.id, article.title, article.source, article.url, shownAt
     )
     assert [entry.id for entry in entries[1:]] == [_article(index).id for index in range(34, 5, -1)]
+
+    newest = _article(35)
+    store.recordArticle(newest, shownAt=shownAt - timedelta(minutes=1))
+    assert RecentNewsStore(historyPath).loadEntries() == (
+        RecentNewsEntry(
+            newest.id, newest.title, newest.source, newest.url, shownAt - timedelta(minutes=1)
+        ),
+        *entries[:29],
+    )
 
 
 def test_record_defaults_to_a_timezone_aware_current_time(tmp_path: Path):
@@ -100,11 +111,10 @@ def test_record_defaults_to_a_timezone_aware_current_time(tmp_path: Path):
     assert entry.shown_at.tzinfo is UTC
 
 
-def test_read_keeps_valid_rows_and_uses_newest_saved_duplicate(tmp_path: Path):
+def test_read_keeps_valid_rows_and_uses_first_saved_duplicate(tmp_path: Path):
     historyPath = tmp_path / "recent_news.json"
     newerTime = _FIRST_SHOWN_AT + timedelta(hours=1)
     rows = [
-        _row(1),
         "느닷없는 문자열",
         _row(2) | {"id": 2},
         _row(2) | {"title": None},
@@ -113,15 +123,45 @@ def test_read_keeps_valid_rows_and_uses_newest_saved_duplicate(tmp_path: Path):
         _row(2) | {"shown_at": "2026-12-07T09:00:00"},
         _row(2) | {"shown_at": "잘못된 시각"},
         _row(2) | {"shown_at": "0001-01-01T00:00:00+14:00"},
+        _row(1) | {"title": "가장 최근 항목"},
         _row(3, newerTime - timedelta(minutes=30)),
-        _row(1, newerTime) | {"title": "가장 최근 항목"},
+        _row(1, newerTime) | {"title": "예전에 추가한 중복 항목"},
     ]
     historyPath.write_text(json.dumps(rows), encoding="utf-8")
 
     entries = RecentNewsStore(historyPath).loadEntries()
     assert [entry.id for entry in entries] == [_article(1).id, _article(3).id]
     assert entries[0].title == "가장 최근 항목"
-    assert entries[0].shown_at == newerTime
+    assert entries[0].shown_at == _FIRST_SHOWN_AT
+
+
+@pytest.mark.parametrize("errorType", (OSError, ValueError, OverflowError))
+def test_unrenderable_local_times_are_skipped_without_preventing_clear(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, errorType: type[Exception]
+):
+    class LocalTimestamp(datetime):
+        def astimezone(self, tz: tzinfo | None = None) -> datetime:
+            if tz is None and self.year in (1969, 9999):
+                raise errorType("현지 시각 변환 실패")
+            return super().astimezone(tz)
+
+    monkeypatch.setattr(recent_news, "datetime", LocalTimestamp)
+    historyPath = tmp_path / "recent_news.json"
+    historyPath.write_text(
+        json.dumps(
+            [
+                _row(1) | {"shown_at": "1969-12-31T23:59:59+00:00"},
+                _row(2),
+                _row(3) | {"shown_at": "9999-12-31T23:59:59+00:00"},
+                _row(4),
+            ]
+        ),
+        encoding="utf-8",
+    )
+    store = RecentNewsStore(historyPath)
+    assert [entry.id for entry in store.loadEntries()] == [_article(2).id, _article(4).id]
+    store.clearEntries()
+    assert RecentNewsStore(historyPath).loadEntries() == ()
 
 
 @pytest.mark.parametrize("payload", (b"{", b"{}", b"\xff"))
