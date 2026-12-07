@@ -10,14 +10,17 @@ import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QIcon, QImage, QPixmap
 from PySide6.QtTest import QSignalSpy
-from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QListWidget, QMenu, QPushButton, QSystemTrayIcon
 from shiboken6 import isValid
 
+from desktop.feed.recent_news import RecentNewsStore
 from desktop.feed.scheduler import ManualRequestOutcome
 from desktop.main_window import MainWindow
 from desktop.overlay_window import OverlayWindow
-from desktop.widgets import tray_menu
+from desktop.widgets import news_card, tray_menu
+from desktop.widgets.recent_news_dialog import RecentNewsDialog
 from desktop.widgets.tray_menu import SystemTray
+from shared.schemas import NextItem
 
 
 class CloseEventCounter(QObject):
@@ -195,6 +198,76 @@ def test_start_creates_visible_tray_icon_with_context_menu(
     assert not mainWindow.isNewsDisplayPaused()
     assert _findAction(menu, "뉴스 표시 일시정지").isEnabled()
     assert not _findAction(menu, "뉴스 표시 재개").isEnabled()
+
+
+def test_recent_news_uses_one_dialog_and_opens_without_live_article_event(
+    qtApp: QApplication,
+    mainWindow: MainWindow,
+    trayIcons: list[QSystemTrayIcon],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """트레이 목록을 실제로 열고 새 저장, 원문 이동과 정리를 확인한다."""
+    store = RecentNewsStore(tmp_path / "recent_news.json")
+    article = NextItem(
+        id="0123456789abcdef",
+        category="life",
+        title="지나간 기사",
+        url="https://example.com/news/history",
+        frames_url="/frames/0123456789abcdef/",
+    )
+    openedUrls: list[str] = []
+
+    def openUrl(url: str) -> bool:
+        openedUrls.append(url)
+        return True
+
+    monkeypatch.setattr(news_card, "openArticle", openUrl)
+    tray = SystemTray(qtApp, mainWindow, recentNews=store)
+    opened = QSignalSpy(mainWindow.newsArticleOpened)
+    mainWindow.hide()
+    try:
+        assert tray.start()
+        (icon,) = trayIcons
+        menu = icon.contextMenu()
+        assert menu is not None
+        action = _findAction(menu, "최근 본 뉴스")
+        action.trigger()
+        (dialog,) = (
+            widget for widget in qtApp.topLevelWidgets() if isinstance(widget, RecentNewsDialog)
+        )
+        assert dialog.parentWidget() is None
+        assert dialog.isVisible() and not mainWindow.isVisible()
+        rows = dialog.findChild(QListWidget, "recentNewsList")
+        assert rows is not None and rows.count() == 0
+
+        store.recordArticle(article)
+        mainWindow.recentNewsChanged.emit()
+        assert rows.count() == 1
+
+        mainWindow.show()
+        mainWindow.showMinimized()
+        qtApp.processEvents()
+        assert mainWindow.isMinimized() and dialog.isVisible() and not dialog.isMinimized()
+        action.trigger()
+        openedDialogs = [
+            widget for widget in qtApp.topLevelWidgets() if isinstance(widget, RecentNewsDialog)
+        ]
+        assert openedDialogs == [dialog]
+        assert mainWindow.isMinimized() and dialog.isVisible()
+
+        openButton = dialog.findChild(QPushButton, "openRecentNews")
+        assert openButton is not None
+        openButton.click()
+        assert openedUrls == [article.url]
+        assert opened.count() == 0
+
+        tray.stop()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert not isValid(dialog)
+    finally:
+        tray.stop()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 @pytest.mark.parametrize(

@@ -15,6 +15,7 @@ from desktop.animations.presentation import PRESENTATION_DURATION_MS
 from desktop.feed import scheduler
 from desktop.feed.api_client import ApiError, ApiFailure, HealthClient
 from desktop.feed.frame_cache import FrameError, FrameFailure
+from desktop.feed.recent_news import RecentNewsStore
 from desktop.feed.scheduler import ManualRequestOutcome, NewsScheduler
 from desktop.main_window import MainWindow
 from desktop.overlay_window import OverlayWindow
@@ -109,6 +110,7 @@ class RunningSchedule:
     events: RecordedEvents
     article: NextItem
     directory: Path
+    recentNews: RecentNewsStore
 
     def showArticle(self) -> None:
         self.news.finish(self.article)
@@ -151,14 +153,17 @@ def runningSchedule(
     monkeypatch.setattr(scheduler, "FrameCache", lambda *args, **kwargs: frames)
     monkeypatch.setattr(scheduler, "EventClient", lambda *args, **kwargs: events)
     monkeypatch.setattr(HealthClient, "checkHealth", lambda _client: None)
-    window = MainWindow(configPath=tmp_path / "config.json")
+    recentNews = RecentNewsStore(tmp_path / "recent_news.json")
+    window = MainWindow(configPath=tmp_path / "config.json", recentNews=recentNews)
     schedule = NewsScheduler(window, MOCK_SERVER_URL, cacheDir=tmp_path / "frames")
     items = json.loads((MOCK_DIR / "next_items.json").read_text(encoding="utf-8"))
     article = NextItem.model_validate(items[0])
     directory = MOCK_DIR / "frames" / Path(article.frames_url).name
     try:
         schedule.start()
-        yield RunningSchedule(window, schedule, news, frames, events, article, directory)
+        yield RunningSchedule(
+            window, schedule, news, frames, events, article, directory, recentNews
+        )
     finally:
         schedule.stop()
         window.close()
@@ -211,10 +216,13 @@ def test_request_now_starts_only_one_request_before_the_wait_ends(
     run.news.finish(run.article)
     run.schedule.requestNow()
     assert run.frames.isPending and run.frames.requests == [run.article.frames_url]
+    assert not run.recentNews.loadEntries()
     run.frames.finish(run.directory)
     run.schedule.requestNow()
     assert run.news.requests == 2 and run.window.overlayWindow.isVisible()
     assert not run.schedule.canRequestNow()
+    assert [entry.id for entry in run.recentNews.loadEntries()] == [run.article.id]
+    assert not run.events.events
 
     run.window._presentation._timeline.setCurrentTime(PRESENTATION_DURATION_MS)
     assert run.events.events == [EventIn(id=run.article.id, event="shown")]
@@ -336,6 +344,7 @@ def test_unshown_news_reschedules_and_only_manual_requests_notify(
 
     assert notices == ([(expectedOutcome, True)] if isManual else [])
     assert run.window.overlayWindow.isHidden() and not run.events.events
+    assert not run.recentNews.loadEntries()
     assert timer.isActive()
     assert timer.interval() == DEFAULT_SETTINGS.display_interval_minutes * _MINUTE_MS
     requestCount = run.news.requests
@@ -459,7 +468,11 @@ def test_fullscreen_restores_current_article_without_starting_another_request(
 ) -> None:
     """전체화면에서는 남은 노출을 보존하고 같은 표시가 끝난 뒤에만 다음을 예약한다."""
     run = runningSchedule
+    changes = QSignalSpy(run.window.recentNewsChanged)
     run.showArticle()
+    entries = run.recentNews.loadEntries()
+    assert [entry.id for entry in entries] == [run.article.id]
+    assert changes.count() == 1
     timeline = run.window._presentation._timeline
     timeline.setCurrentTime(PRESENTATION_DURATION_MS // 2)
     run.window.setFullscreen(True)
@@ -469,6 +482,8 @@ def test_fullscreen_restores_current_article_without_starting_another_request(
 
     run.window.setFullscreen(False)
     assert run.window.overlayWindow.isVisible() and run.news.requests == 1
+    assert run.recentNews.loadEntries() == entries
+    assert changes.count() == 1
     assert timeline.currentTime() == PRESENTATION_DURATION_MS // 2
     assert not run.schedule._timer.isActive()
 
@@ -610,3 +625,20 @@ def test_successful_open_is_recorded_once_and_suppresses_expiry_event(
     window._presentation._timeline.setCurrentTime(PRESENTATION_DURATION_MS)
     assert run.events.events == [EventIn(id=run.article.id, event="opened")]
     assert window.overlayWindow.isHidden() and run.schedule._timer.isActive()
+
+
+def test_local_history_write_failure_keeps_shown_event(
+    runningSchedule: RunningSchedule, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """로컬 파일에 쓰지 못해도 노출 종료와 다음 조회가 기존대로 이어진다."""
+    run = runningSchedule
+
+    def failWrite(_article: NextItem) -> None:
+        raise OSError("디스크 오류")
+
+    monkeypatch.setattr(run.recentNews, "recordArticle", failWrite)
+    run.showArticle()
+    assert not run.recentNews.loadEntries()
+    run.window._presentation._timeline.setCurrentTime(PRESENTATION_DURATION_MS)
+    assert run.events.events == [EventIn(id=run.article.id, event="shown")]
+    assert run.schedule._timer.isActive()

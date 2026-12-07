@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication, QMainWindow
 
 from desktop.animations.frames import loadFrames
 from desktop.animations.presentation import OverlayPresentation
+from desktop.feed.recent_news import RecentNewsStore
 from desktop.overlay_window import OverlayWindow
 from desktop.settings.settings_dialog import SettingsDialog
 from desktop.settings.settings_store import (
@@ -36,6 +37,8 @@ class MainWindow(QMainWindow):
     overlayControlsChanged = Signal()
     newsDisplayEnded = Signal(object, bool)
     newsArticleOpened = Signal(object)
+    # 실제로 표시한 기사의 로컬 기록을 저장했을 때 알린다.
+    recentNewsChanged = Signal()
 
     def __init__(
         self,
@@ -43,6 +46,7 @@ class MainWindow(QMainWindow):
         *,
         configPath: Path = CONFIG_PATH,
         serverUrl: str = SERVER_URL,
+        recentNews: RecentNewsStore | None = None,
     ) -> None:
         """메인 창을 초기화하고 숨겨진 오버레이를 준비한다."""
         super().__init__()
@@ -51,6 +55,7 @@ class MainWindow(QMainWindow):
         self._appSettings = settings
         self._configPath = configPath
         self._serverUrl = serverUrl
+        self._recentNews = recentNews
         self._settingsDialog: SettingsDialog | None = None
         self._closeToTray = False
         self._dnd = DoNotDisturbState()
@@ -266,7 +271,23 @@ class MainWindow(QMainWindow):
             return False
         self._scheduledArticle = article
         self.showOverlay()
-        return self._overlayWindow.isVisible()
+        if not self._overlayWindow.isVisible():
+            return False
+        self._recordRecentNews(article)
+        return True
+
+    def _recordRecentNews(self, article: NextItem) -> None:
+        """기록 저장에 실패해도 이미 표시된 기사의 노출 흐름을 유지한다."""
+        if self._recentNews is None:
+            return
+        try:
+            self._recentNews.recordArticle(article)
+        except OSError as error:
+            _LOGGER.warning(
+                "최근 뉴스에 기사를 저장하지 못했습니다. 기사 ID %s: %s", article.id, error
+            )
+        else:
+            self.recentNewsChanged.emit()
 
     def setCloseToTray(self, enabled: bool) -> None:
         """트레이로 다시 열 수 있는 동안 메인 창만 숨기도록 한다."""
