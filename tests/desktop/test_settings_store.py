@@ -28,6 +28,7 @@ EXPECTED_DEFAULTS = {
     "toggle_hotkey": "Ctrl+Alt+N",
     "unlisted_app_action": "show",
     "app_display_rules": (),
+    "overlay_screen_id": "",
 }
 CUSTOM_SETTINGS = AppSettings(
     display_enabled=False,
@@ -36,6 +37,7 @@ CUSTOM_SETTINGS = AppSettings(
     toggle_hotkey="Ctrl+Shift+한글",
     unlisted_app_action="hide",
     app_display_rules=((r"c:\tools\editor.exe", "show"), (r"d:\tools\player.exe", "hide")),
+    overlay_screen_id="stored-screen-id",
 )
 CUSTOM_CONFIG = asdict(CUSTOM_SETTINGS) | {
     "app_display_rules": [list(rule) for rule in CUSTOM_SETTINGS.app_display_rules]
@@ -54,6 +56,8 @@ INVALID_FIELD_VALUES = (
     pytest.param("unlisted_app_action", True, id="default-app-action-bool"),
     pytest.param("app_display_rules", None, id="null-app-rules"),
     pytest.param("app_display_rules", {}, id="object-app-rules"),
+    pytest.param("overlay_screen_id", None, id="screen-id-null"),
+    pytest.param("overlay_screen_id", " \t", id="screen-id-whitespace"),
 )
 
 
@@ -126,6 +130,15 @@ def test_load_previous_settings_with_default_app_rules(configPath: Path) -> None
     assert loadSettings(configPath) == replace(
         CUSTOM_SETTINGS, unlisted_app_action="show", app_display_rules=()
     )
+
+
+def test_load_previous_settings_uses_automatic_screen(configPath: Path) -> None:
+    """화면 설정이 없던 파일은 자동 표시를 사용하고 다른 값은 유지한다."""
+    values = CUSTOM_CONFIG.copy()
+    del values["overlay_screen_id"]
+    configPath.write_text(json.dumps(values), encoding="utf-8")
+
+    assert loadSettings(configPath) == replace(CUSTOM_SETTINGS, overlay_screen_id="")
 
 
 def test_load_ignores_unknown_keys(configPath: Path) -> None:
