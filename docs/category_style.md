@@ -10,7 +10,7 @@
 - **면**: 바깥 윤곽 안을 카테고리 색으로 칠한다. 인물도 사물처럼 안쪽 선까지 그린다. `pipeline.json`의 `person_silhouette`을 `true`로 하면 인물은 실루엣이라 면 색과 바깥 선만 보인다.
 - **선**: `line_color`. 바깥 선은 `line_width_px`, 안쪽 선은 그 절반.
 - **흰 테두리**: 바깥 선 밖으로 `border_width_px`만큼 흰 띠를 두른다. 어두운 바탕화면에서도 그림이 묻히지 않는다.
-- 사진과 AI 그림이 모두 실패했을 때 쓰는 임시 기본 그림(동그라미)도 같은 카테고리 색과 흰 테두리다.
+- 사진과 AI 그림이 모두 실패했을 때 쓰는 [기본 그림](default_frames.md)도 같은 방법으로 만들어 색과 흰 테두리가 같다.
 
 중간 결과는 `generated/debug/{폴더}/`에 `*_line.svg`(스타일 전) → `*_style.svg`(스타일 후) → `*_frame.png` 순서로 남는다.
 
@@ -47,7 +47,7 @@
 | `line_color` | `#222222` | 순검정보다 덜 딱딱하고, 10색 모두와 명암비 3 이상 |
 | `border_width_px` | 8 | 선 절반(3px) + 8px + 살랑임(`sway_px` 3px) = 14px이 사진 그림의 여백(프레임에서 약 21px, `pipeline.json`의 `cutout_margin_ratio` 0.1) 안에 들어가서 잘리지 않는다. 목업 6장에서 그림 끝과 프레임 끝 사이가 6장 모두 9px 이상 남는다 |
 | `border_color` | `#ffffff` | 흰 테두리 |
-| `padding_px` | 24 | 임시 기본 그림(동그라미)의 여백. 사진 그림의 여백은 `cutout_margin_ratio` |
+| `padding_px` | 24 | 기본 그림 파일이 깨졌을 때 나오는 동그라미의 여백. 사진 그림의 여백은 `cutout_margin_ratio` |
 | `silhouette_color` | `#3a3f4b` | 인물 실루엣을 켰을 때(`person_silhouette`) 선 찾기 전에 칠하는 색(P4). 프레임에서는 카테고리 색 면으로 덮인다 |
 
 - px 값은 0~32 사이의 정수만 받는다(프레임의 1/8). 범위 밖이거나 소수면 기본값을 쓴다.
