@@ -3,7 +3,7 @@
 판정 세트(docs/quality_sets/*.json)의 사진을 내려받아 generate()와 같은 순서(받기 → 확인 → 보정 →
 배경 제거 → 정리)로 배경을 지우고 품질 점수를 매긴다. 사진은 저장하지 않는다.
 판정이 좋음(good)인데 통과했거나 나쁨(bad)인데 미달이면 맞은 것으로 센다. 애매(meh)는 틀린 것으로 센다.
-정리 단계에서 배경을 거의 못 지운 사진(low_quality)은 generate()처럼 미달로 센다.
+정리 단계에서 배경을 거의 못 지운 사진(low_quality)은 generate()처럼 기준값과 상관없이 미달로 센다.
 판정이 비어 있는 사진(품질 검사 전에 기본 그림이 되는 사진)은 세지 않는다.
 
 실행: python -m image_pipeline.check_quality docs/quality_sets/check_1203.json
@@ -51,20 +51,22 @@ def checkSet(setPath: Path) -> tuple[int, int, int]:
             print(f"{index:3d} {row['label']:4s} 확인 못 함({error.reason}) {row['note']}")
             continue
         if signals is None:
-            score, detail = 0.0, "배경을 거의 못 지움"
+            # 점수를 매기기 전에 미달로 끝난 사진. 0점으로 바꿔 비교하면 min_quality가 0일 때 통과가 된다
+            isPassed, scoreText, detail = False, "점수 없음", "배경을 거의 못 지움"
         else:
             score = quality.scoreSignals(signals)
+            isPassed = score >= config["min_quality"]
+            # result.json의 quality와 같이 셋째 자리까지 쓴다(둘째 자리로 다시 반올림하면 기록과 달라짐)
+            scoreText = f"{score:.3f}"
             detail = (
                 f"넓음 {signals.wideRatio:.2f} 조각 {signals.mainPieceRatio:.2f} "
                 f"위 {signals.topTouchRatio:.2f} 반투명 {signals.softRatio:.2f}"
             )
-        isPassed = score >= config["min_quality"]
         isAgreed = (row["label"] == "good" and isPassed) or (row["label"] == "bad" and not isPassed)
         counted += 1
         agreed += isAgreed
         print(
-            # 점수는 result.json의 quality와 같이 셋째 자리까지 쓴다(둘째 자리로 다시 반올림하면 기록과 달라짐)
-            f"{index:3d} {row['label']:4s} {score:.3f} {'통과' if isPassed else '미달'} {detail} "
+            f"{index:3d} {row['label']:4s} {scoreText} {'통과' if isPassed else '미달'} {detail} "
             f"{'' if isAgreed else '(다름) '}{row['note']}"
         )
     print(f"{setPath.name}: {counted}장 중 {agreed}장 일치 (애매는 틀린 것으로 셈)")

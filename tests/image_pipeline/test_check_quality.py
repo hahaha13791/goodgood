@@ -6,6 +6,7 @@ import pytest
 from PIL import Image
 
 from image_pipeline import check_quality
+from image_pipeline.config import loadPipelineConfig
 from image_pipeline.context import StageError
 from image_pipeline.processors import cutout
 
@@ -65,6 +66,25 @@ def test_background_not_removed_counts_as_below_min_quality(tmp_path, monkeypatc
 
     assert check_quality.checkSet(setPath) == (1, 1, 0)
     assert "배경을 거의 못 지움" in capsys.readouterr().out
+
+
+def test_background_not_removed_is_below_even_when_min_quality_is_zero(
+    tmp_path, monkeypatch, capsys
+):
+    # PR 리뷰에서 재현: 점수를 매기기 전에 미달로 끝난 사진을 0점으로 바꿔 비교해서, 기준값이 0이면 통과로 셌다.
+    # generate()는 기준값과 상관없이 low_quality로 넘긴다.
+    monkeypatch.setattr(cutout, "_runRembg", maskRembg((0, 0, 1, 1)))
+    zeroConfig = {**loadPipelineConfig(), "min_quality": 0}
+    monkeypatch.setattr(check_quality, "loadPipelineConfig", lambda: zeroConfig)
+    setPath = writeSet(
+        tmp_path,
+        [{"image_url": SNOWMAN, "label": "bad"}, {"image_url": SNOWMAN, "label": "good"}],
+    )
+
+    assert check_quality.checkSet(setPath) == (2, 1, 0)  # 나쁨만 맞고, 좋음은 통과로 세지 않는다
+    output = capsys.readouterr().out
+    assert output.count("미달") == 2
+    assert "통과" not in output
 
 
 def test_skips_photo_without_label_and_missing_photo(tmp_path, capsys):
