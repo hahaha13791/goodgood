@@ -49,6 +49,10 @@ def html(head: str) -> httpx.Response:
             '<meta property="og:image" content="https://imgnews.pstatic.net/image/001/2026/12/07/a.jpg">',
             "https://imgnews.pstatic.net/image/001/2026/12/07/a.jpg",
         ),
+        (
+            '<meta property="og:image" content="https://images.publisher.example/photo/ogtag-election.jpg">',
+            "https://images.publisher.example/photo/ogtag-election.jpg",
+        ),
     ],
 )
 def test_find_og_image(serve, head, expected):
