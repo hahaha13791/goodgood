@@ -134,7 +134,7 @@ def cleanCutout(cutImage: Image.Image) -> Image.Image:
         raise StageError("cutout_too_small", f"대상이 너무 작음: 사진의 {areaRatio:.1%}")
     if areaRatio > config["max_cutout_ratio"]:
         raise StageError("low_quality", f"배경을 거의 못 지움: 사진의 {areaRatio:.1%}")
-    left, top, width, height = cv2.boundingRect(mask)
+    _, _, width, height = cv2.boundingRect(mask)
     if max(width, height) < config["min_cutout_side_px"]:
         # 작은 사진 속 작은 대상은 프레임(256px)으로 키우면 뭉개진다
         raise StageError("cutout_too_small", f"대상이 너무 작음: {width}x{height}px")
@@ -150,13 +150,49 @@ def cleanCutout(cutImage: Image.Image) -> Image.Image:
             HOLE_INPAINT_RADIUS_PX,
             cv2.INPAINT_TELEA,
         )
-    cleaned[..., 3] = mask * 255
+    return _centerSubject(cleaned, mask)
+
+
+def checkDrawing(drawing: Image.Image) -> None:
+    """AI가 투명 배경에 그린 그림을 쓸 수 있는지 cleanCutout과 같은 넓이 기준으로 본다.
+
+    그린 것이 min_cutout_ratio보다 작으면 cutout_too_small, max_cutout_ratio보다 크면(배경까지 칠함)
+    low_quality.
+    """
+    config = loadPipelineConfig()
+    areaRatio = float(_drawnMask(drawing).mean())
+    if areaRatio < config["min_cutout_ratio"]:
+        raise StageError("cutout_too_small", f"그린 것이 너무 작음: 그림의 {areaRatio:.1%}")
+    if areaRatio > config["max_cutout_ratio"]:
+        raise StageError("low_quality", f"배경까지 칠함: 그림의 {areaRatio:.1%}")
+
+
+def centerDrawing(drawing: Image.Image) -> Image.Image:
+    """checkDrawing을 지난 그림을 cleanCutout 결과와 같은 모양(여백을 둔 정사각형 가운데)으로 맞춘다.
+
+    주의: cleanCutout처럼 가장 큰 덩어리만 남기지 않는다. 그 규칙은 배경 제거가 남긴 잡티를 버리려는
+    것인데, AI 그림은 도형 사이가 조금만 벌어져도 사람 머리나 자동차 지붕이 통째로 사라진다.
+    """
+    return _centerSubject(np.array(drawing.convert("RGBA")), _drawnMask(drawing))
+
+
+def _drawnMask(drawing: Image.Image) -> np.ndarray:
+    """그려진 곳은 1, 투명한 곳은 0."""
+    alpha = np.asarray(drawing.convert("RGBA"))[..., 3]
+    return (alpha >= loadPipelineConfig()["cutout_alpha_threshold"]).astype(np.uint8)
+
+
+def _centerSubject(pixels: np.ndarray, mask: np.ndarray) -> Image.Image:
+    """mask가 1인 대상만 불투명하게 남겨, 대상 크기로 잘라 여백을 둔 정사각형 가운데에 놓는다."""
+    config = loadPipelineConfig()
+    pixels[..., 3] = mask * 255
+    left, top, width, height = cv2.boundingRect(mask)
     # 주의: 반올림하면 작은 대상에서 여백이 비율보다 모자라(긴 변 65px이면 프레임에서 약 1.4px)
     # config.maxBorderPx가 계산한 흰 테두리가 잘릴 수 있다. 올림해서 늘 비율 이상 둔다.
     marginPx = math.ceil(max(width, height) * config["cutout_margin_ratio"])
     sidePx = max(width, height) + 2 * marginPx
     canvas = Image.new("RGBA", (sidePx, sidePx), (0, 0, 0, 0))
-    subject = Image.fromarray(cleaned[top : top + height, left : left + width], "RGBA")
+    subject = Image.fromarray(pixels[top : top + height, left : left + width], "RGBA")
     canvas.paste(subject, ((sidePx - width) // 2, (sidePx - height) // 2))
     return canvas
 

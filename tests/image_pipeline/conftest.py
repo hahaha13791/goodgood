@@ -7,7 +7,7 @@ import pytest
 from PIL import Image, ImageDraw
 
 from image_pipeline import config, generator
-from image_pipeline.processors import cutout, fetch
+from image_pipeline.processors import ai_image, cutout, fetch
 
 # 가짜로 바꿔 끼우기 전의 진짜 배경 제거 함수들
 REAL_RUN_REMBG = cutout._runRembg
@@ -77,6 +77,16 @@ def blockedLookups(blockInternet):
     """바깥 주소가 막히는지 일부러 시험하는 테스트용. 막힌 이름 목록을 돌려준다."""
     blockInternet.expected = True
     return blockInternet
+
+
+@pytest.fixture(autouse=True)
+def noClaude(monkeypatch, tmp_path):
+    """이 PC에 진짜 Claude 키나 저장해 둔 그림이 있어도 테스트가 쓰지 않게 한다.
+
+    Claude가 필요한 테스트는 가짜 키를 넣는다(test_ai_image.py의 fakeClaude).
+    """
+    monkeypatch.delenv(ai_image.KEY_NAME, raising=False)
+    monkeypatch.setattr(ai_image, "SAVE_DIR", tmp_path / "ai_drawings")
 
 
 @pytest.fixture(autouse=True)

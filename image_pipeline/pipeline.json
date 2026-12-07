@@ -36,5 +36,9 @@
   "line_smooth_iterations": 1,
   "line_smooth_px": 4,
   "max_lines": 40,
-  "sway_px": 3
+  "sway_px": 3,
+  "ai_model": "claude-opus-5-5",
+  "ai_effort": "low",
+  "ai_max_tokens": 8000,
+  "ai_timeout_sec": 45
 }
