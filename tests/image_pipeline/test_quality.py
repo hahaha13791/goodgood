@@ -250,7 +250,7 @@ def test_generate_sends_low_quality_photo_to_next_fallback(tmp_path, monkeypatch
     record, debugDir, frameDir = runGenerate(tmp_path)
 
     assert record["photo_error"] == "low_quality"
-    # AI 이미지는 아직 없어서(#44) 기본 그림으로 끝난다
+    # 테스트에는 Claude 키가 없어서(conftest) 기본 그림으로 끝난다
     assert record["source"] == "default"
     assert record["quality"] < MIN_QUALITY
     assert not list(debugDir.glob("*_line.svg"))  # 선 그림을 그리지 않았다

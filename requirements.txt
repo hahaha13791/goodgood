@@ -22,6 +22,7 @@ pillow
 numpy
 opencv-python-headless  # 일반 opencv-python은 PySide6와 Qt가 충돌할 수 있어 headless 판 사용
 rembg[cpu]
+anthropic>=2  # 사진을 못 쓸 때 Claude가 그림을 그림
 
 # ── 개발 도구 ──
 ruff

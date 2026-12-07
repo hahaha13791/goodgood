@@ -1,6 +1,6 @@
 """generate(입력) → FrameMeta. 파이프라인 단계를 차례로 실행한다.
 
-대체 순서: 기사 사진 → (사진 실패 시) 이미지 생성 AI 사진 → 카테고리 기본 그림.
+대체 순서: 기사 사진 → (사진 실패 시) Claude가 그린 그림 → 카테고리 기본 그림.
 어떤 입력이 와도 예외를 밖으로 내지 않고, frame_dir에 frame_00.png~frame_05.png를 둔다.
 어느 경로로 나왔는지·실패 이유는 FrameMeta가 아니라 C 내부 기록(record.py)에만 남긴다.
 
@@ -166,14 +166,15 @@ def _tryPath(source: Source, makeFrames, context: StageContext, record: Record):
 
 
 def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
-    """사진 → 배경 제거 → 품질 검사 → 선 → 살랑임 6장 → SVG → 스타일 → PNG.
+    """기사 사진 → 배경 제거 → 품질 검사 → 프레임 6장.
 
     품질 점수가 pipeline.json의 min_quality 미만이면 StageError(low_quality)로 다음 대체로 넘긴다.
     """
     pipelineInput = context.pipelineInput
     if not pipelineInput.image_url:
         raise StageError("no_image", "image_url 없음")
-    timeoutSec = min(loadPipelineConfig()["photo_timeout_sec"], context.deadline.remaining())
+    config = loadPipelineConfig()
+    timeoutSec = min(config["photo_timeout_sec"], context.deadline.remaining())
     photo = fetch.fetchPhoto(pipelineInput.image_url, timeoutSec)
     context.checkTime()  # 내려받는 동안 시간을 다 썼으면 보정 전에 멈춘다
     fetch.checkPhoto(photo)
@@ -184,12 +185,38 @@ def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
     context.saveDebug("cutout", cutImage)
     cleanImage = cutout.cleanCutout(cutImage)
     context.saveDebug("clean", cleanImage)
-    config = loadPipelineConfig()
     # 점수는 셋째 자리까지라(quality.SCORE_DECIMALS) 기록에 남는 값으로 그대로 판단한다
     context.quality = quality.scoreCutout(cutImage)
     if context.quality < config["min_quality"]:
         # 넓은 장면·군중·클로즈업처럼 그려도 무엇인지 알아보기 어려운 대상은 다음 대체로 넘긴다
         raise StageError("low_quality", f"알아보기 어려운 대상: 품질 점수 {context.quality:.3f}")
+    return _drawFrames(context, cleanImage)
+
+
+def _makeFromAi(context: StageContext) -> list[Image.Image]:
+    """대표 사물 이름(없으면 첫 후보)으로 Claude가 그린 그림 → 프레임 6장.
+
+    배경이 처음부터 투명해서 배경 제거는 건너뛰고, 선 찾기부터는 기사 사진과 같은 단계를 쓴다.
+    품질 점수도 매기지 않는다. 기사 사진에 섞인 넓은 장면·군중을 거르는 기준이라, 기차처럼
+    옆으로 긴 물건 하나만 그린 그림까지 떨어뜨린다.
+    """
+    pipelineInput = context.pipelineInput
+    names = [pipelineInput.object_en, *pipelineInput.object_candidates]
+    objectName = next((name for name in names if name), "")
+    if not objectName:
+        raise StageError("no_image", "그릴 사물 이름 없음")
+    timeoutSec = min(loadPipelineConfig()["ai_timeout_sec"], context.deadline.remaining())
+    drawing = ai_image.drawObject(objectName, timeoutSec)
+    context.saveDebug("ai_drawing", drawing)
+    cleanImage = cutout.centerDrawing(drawing)
+    context.saveDebug("clean", cleanImage)
+    return _drawFrames(context, cleanImage)
+
+
+def _drawFrames(context: StageContext, cleanImage: Image.Image) -> list[Image.Image]:
+    """배경을 지운 대상 → 선 → 살랑임 6장 → SVG → 스타일 → PNG."""
+    pipelineInput = context.pipelineInput
+    config = loadPipelineConfig()
     if pipelineInput.object_type == "person" and config["person_silhouette"]:
         # 실루엣은 얼굴 세부와 함께 무슨 장면인지(옷·연단·마이크)도 지워서 기본은 끄고
         # 인물도 선으로 그린다. 얼굴을 그리지 않아야 할 때 켠다.
@@ -214,19 +241,6 @@ def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
             render.renderSvg(apply_style.applyStyle(frameSvg, pipelineInput.category))
         )
     return frameImages
-
-
-def _makeFromAi(context: StageContext) -> list[Image.Image]:
-    """AI가 만든 사진을 기사 사진과 같은 파이프라인에 넣는다. 아직 단계가 없다."""
-    pipelineInput = context.pipelineInput
-    objectName = pipelineInput.object_en or next(iter(pipelineInput.object_candidates), "")
-    if not objectName:
-        raise StageError("no_image", "그릴 사물 이름 없음")
-    image = ai_image.generateImage(objectName)
-    if image is None:
-        raise StageError("no_image", "이미지 생성 AI 사용 안 함")
-    # TODO(#44): AI 사진을 기사 사진과 같은 단계에 연결한다.
-    raise StageError("internal", "AI 사진을 넣을 파이프라인 단계가 아직 없음")
 
 
 def _loadDefaultFrames(pipelineInput: PipelineInput) -> list[Image.Image]:
@@ -314,6 +328,9 @@ def _newFrameDir(framesDir: Path, articleId: str) -> tuple[str, Path]:
 
 def main() -> None:
     """입력 JSON의 기사마다 generate()를 돌리고 결과를 한 줄씩 보여준다."""
+    from dotenv import load_dotenv
+
+    load_dotenv()  # Claude 키. 서버로 돌릴 때는 server/api.py가 읽는다
     parser = argparse.ArgumentParser(description="기사 입력으로 플립북 프레임 만들기")
     parser.add_argument("--input", required=True, help="PipelineInput JSON 파일 (한 건 또는 목록)")
     args = parser.parse_args()

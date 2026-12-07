@@ -16,7 +16,7 @@ DEBUG_DIR = ROOT / "generated" / "debug"
 # 그림이 나온 경로
 Source = Literal["photo", "ai", "default"]
 
-# 사진(또는 AI 사진)이 실패한 이유
+# 사진(또는 Claude가 그린 그림)이 실패한 이유
 FailReason = Literal[
     "no_image", "bad_image", "cutout_too_small", "low_quality", "timeout", "internal"
 ]
