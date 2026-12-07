@@ -30,6 +30,7 @@ from image_pipeline.processors import (
     render,
     svg,
 )
+from image_pipeline.processors.frames import swayFrames
 from image_pipeline.record import DEBUG_DIR, FailReason, Record, Source, writeRecord
 from image_pipeline.styles import apply_style
 from shared.config import FRAMES_DIR
@@ -165,7 +166,7 @@ def _tryPath(source: Source, makeFrames, context: StageContext, record: Record):
 
 
 def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
-    """사진 → 배경 제거 → 품질 검사 → 선 → SVG → 스타일 → 프레임 → PNG. 프레임 효과는 아직 없다.
+    """사진 → 배경 제거 → 품질 검사 → 선 → 살랑임 6장 → SVG → 스타일 → PNG.
 
     품질 점수가 pipeline.json의 min_quality 미만이면 StageError(low_quality)로 다음 대체로 넘긴다.
     """
@@ -199,15 +200,20 @@ def _makeFromPhoto(context: StageContext) -> list[Image.Image]:
     # 안쪽 선 개수는 findLines가 덩어리마다 가장 긴 선을 먼저 남기는 순서로 자른다
     lines = edges.simplifyLines(edges.findLines(edges.detectEdges(workImage), config["max_lines"]))
     context.saveDebug("edges", edges.drawLines(workImage, outline, lines))
+    # 기울이기 전 그림도 중간 결과로 남겨, 효과 때문에 망가졌는지 선 그림부터 망가졌는지 가를 수 있게 한다
     svgText = svg.contoursToSvg(outline, lines, workImage.width)
     context.saveDebugText("line", svgText, ".svg")
-    svgText = apply_style.applyStyle(svgText, pipelineInput.category)
-    context.saveDebugText("style", svgText, ".svg")
-    frame = render.renderSvg(svgText)
-    context.saveDebug("frame", frame)
-    # TODO(#43): 흔들림·선 그리기 효과로 프레임마다 다른 그림을 만든다.
-    # 효과가 생기기 전까지는 같은 그림 6장으로 프레임 규격(6장, 8fps)을 지킨다.
-    return [frame.copy() for _ in range(FRAME_COUNT)]
+    styledSvg = apply_style.applyStyle(svgText, pipelineInput.category)
+    context.saveDebugText("style", styledSvg, ".svg")
+    context.saveDebug("frame", render.renderSvg(styledSvg))
+    frameImages = []
+    for frameOutline, frameLines in swayFrames(outline, lines, workImage.width):
+        context.checkTime()  # 시간이 넘었으면 남은 장을 그리지 않고 멈춘다
+        frameSvg = svg.contoursToSvg(frameOutline, frameLines, workImage.width)
+        frameImages.append(
+            render.renderSvg(apply_style.applyStyle(frameSvg, pipelineInput.category))
+        )
+    return frameImages
 
 
 def _makeFromAi(context: StageContext) -> list[Image.Image]:
