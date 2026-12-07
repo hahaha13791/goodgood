@@ -1,6 +1,7 @@
 """발표용 GIF: 6장, 8fps, 투명 배경, 프레임 폴더는 그대로."""
 
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -77,6 +78,22 @@ def test_refuses_to_write_into_frame_folder(swayingFrameDir):
         exportGif(swayingFrameDir, swayingFrameDir / "preview.gif")
 
     assert readFolder(swayingFrameDir) == before
+
+
+def test_refuses_to_overwrite_existing_file(swayingFrameDir, tmp_path, monkeypatch, capsys):
+    # 다른 기사의 프레임을 --out에 잘못 적어도 그 기사가 앱에서 그대로 재생돼야 한다
+    otherDir = tmp_path / "other_article"
+    shutil.copytree(FRAME_DIR, otherDir)
+    before = readFolder(otherDir)
+    outPath = otherDir / "frame_02.png"
+    monkeypatch.setattr(sys, "argv", ["export_gif", str(swayingFrameDir), "--out", str(outPath)])
+
+    with pytest.raises(SystemExit) as exitInfo:
+        export_gif.main()
+
+    assert exitInfo.value.code == 1
+    assert str(outPath) in capsys.readouterr().err  # 어느 파일 때문인지 알려 준다
+    assert readFolder(otherDir) == before
 
 
 def test_default_path_is_debug_folder(tmp_path, monkeypatch, capsys):
