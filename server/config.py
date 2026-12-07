@@ -39,6 +39,9 @@ HANGUL_MIN_RATIO = 0.3
 OG_PAGE_MAX_BYTES = 512 * 1024  # og:image는 <head>에 있어서 기사 페이지는 앞부분만 읽는다
 # og:image 주소에 이 말이 있으면 기사 사진이 아니라 언론사 로고·기본 그림으로 보고 버린다
 OG_IMAGE_SKIP_WORDS = ("logo", "default", "noimage", "no_image", "no-image", "blank")
+# 사진 없는 네이버 기사의 기본 그림(NEWS 아이콘). 파일 이름 날짜가 바뀌어도 걸리게 폴더까지만 보고,
+# 다른 사이트 사진이 걸리지 않게 호스트까지 맞춘다
+OG_IMAGE_SKIP_PREFIXES = ("ssl.pstatic.net/static.news/image/news/ogtag/",)
 COLLECT_INTERVAL_MIN = 30  # 수집 주기
 
 # 분석. 제목에 이 표시가 대괄호로 붙은 기사는 뉴스가 아니라고 보고 AI 없이 거른다.

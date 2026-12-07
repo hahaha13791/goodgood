@@ -17,7 +17,12 @@ import httpx
 from bs4 import BeautifulSoup
 
 from server.collect.normalize import parseTime
-from server.config import HTTP_TIMEOUT_SEC, OG_IMAGE_SKIP_WORDS, OG_PAGE_MAX_BYTES
+from server.config import (
+    HTTP_TIMEOUT_SEC,
+    OG_IMAGE_SKIP_PREFIXES,
+    OG_IMAGE_SKIP_WORDS,
+    OG_PAGE_MAX_BYTES,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -106,6 +111,8 @@ def imageFrom(pageUrl: str, content: str) -> str | None:
     if parts.scheme not in ("http", "https"):
         return None
     if any(word in parts.path.lower() for word in OG_IMAGE_SKIP_WORDS):
+        return None
+    if f"{parts.hostname}{parts.path}".startswith(OG_IMAGE_SKIP_PREFIXES):
         return None
     return imageUrl
 

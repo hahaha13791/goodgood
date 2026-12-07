@@ -40,6 +40,19 @@ def html(head: str) -> httpx.Response:
         ("<title>사진 없음</title>", None),
         ('<meta property="og:image" content="https://img.example.com/common/Logo_og.png">', None),
         ('<meta property="og:image" content="/images/og_default.jpg">', None),
+        (
+            '<meta property="og:image" content="https://ssl.pstatic.net/static.news/image/news/'
+            'ogtag/navernews_800x420_20221201.jpg">',
+            None,
+        ),
+        (
+            '<meta property="og:image" content="https://imgnews.pstatic.net/image/001/2026/12/07/a.jpg">',
+            "https://imgnews.pstatic.net/image/001/2026/12/07/a.jpg",
+        ),
+        (
+            '<meta property="og:image" content="https://images.publisher.example/photo/ogtag-election.jpg">',
+            "https://images.publisher.example/photo/ogtag-election.jpg",
+        ),
     ],
 )
 def test_find_og_image(serve, head, expected):
