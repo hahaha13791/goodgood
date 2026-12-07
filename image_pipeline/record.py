@@ -30,6 +30,7 @@ class Record:
     source: Source
     photo_error: FailReason | None = None
     ai_error: FailReason | None = None
+    # 기사 사진의 품질 점수(0~1, processors/quality.py). 점수를 매기기 전에 멈췄으면 None
     quality: float | None = None
     elapsed_sec: float = 0.0
 
