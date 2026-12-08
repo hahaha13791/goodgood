@@ -141,7 +141,7 @@ def generateInto(tmp_path, pipelineInput: PipelineInput) -> tuple[Path, Path, di
     """generate()를 돌리고 (프레임 폴더, 중간 결과 폴더, 내부 기록)을 돌려준다."""
     meta = generate(pipelineInput, framesDir=tmp_path / "frames", debugDir=tmp_path / "debug")
     folderName = meta.frame_dir.removeprefix("generated/frames/")
-    debugDir = tmp_path / "debug" / folderName
+    debugDir = tmp_path / "debug" / meta.id
     record = json.loads((debugDir / "result.json").read_text(encoding="utf-8"))
     return tmp_path / "frames" / folderName, debugDir, record
 

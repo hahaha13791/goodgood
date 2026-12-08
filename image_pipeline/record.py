@@ -1,7 +1,7 @@
 """C 내부 기록: 어떤 경로로 그림이 나왔는지, 처음 실패한 이유, 품질 점수.
 
 공통 스키마(FrameMeta)에는 넣지 않는 값이라 C만 읽는다.
-generated/debug/{프레임 폴더 이름}/result.json 에 남긴다.
+generated/debug/{id}/result.json 에 남긴다. 같은 기사를 다시 돌리면 {id}_2, {id}_3 …
 """
 
 import json
@@ -33,6 +33,8 @@ class Record:
     # 기사 사진의 품질 점수(0~1, processors/quality.py). 점수를 매기기 전에 멈췄으면 None
     quality: float | None = None
     elapsed_sec: float = 0.0
+    # 돌려준 프레임 폴더. AI 그림과 기본 그림은 여러 기사가 같은 공용 폴더를 가리킨다
+    frame_dir: str = ""
 
 
 def writeRecord(record: Record, folderName: str, debugDir: Path = DEBUG_DIR) -> Path:

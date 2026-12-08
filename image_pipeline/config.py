@@ -24,7 +24,7 @@ STYLE_PATH = PIPELINE_DIR / "styles" / "style.json"
 
 # style.json의 색은 "#rrggbb" 모양만 받는다
 COLOR_PATTERN = re.compile(r"#[0-9a-fA-F]{6}")
-# 굵기·여백(px)의 상한. 프레임의 1/8: padding_px가 1/4(64)이면 임시 기본 그림의 동그라미가 점이 된다
+# 굵기·여백(px)의 상한. 프레임의 1/8: padding_px가 1/4(64)이면 placeholder.py의 동그라미가 점이 된다
 MAX_STYLE_PX = FRAME_SIZE_PX // 8
 STYLE_PX_KEYS = ("line_width_px", "border_width_px", "padding_px")
 STYLE_COLOR_KEYS = ("line_color", "border_color", "silhouette_color")

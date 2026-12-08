@@ -111,7 +111,7 @@ def runGenerate(pipelineInput: PipelineInput, tmp_path) -> tuple[dict, list[Imag
     """generate()를 돌려 (내부 기록, 프레임 6장)."""
     meta = generate(pipelineInput, framesDir=tmp_path / "frames", debugDir=tmp_path / "debug")
     folderName = meta.frame_dir.removeprefix("generated/frames/")
-    record = json.loads((tmp_path / "debug" / folderName / "result.json").read_text("utf-8"))
+    record = json.loads((tmp_path / "debug" / meta.id / "result.json").read_text("utf-8"))
     frames = []
     for fileName in meta.frameNames():
         with Image.open(tmp_path / "frames" / folderName / fileName) as frame:

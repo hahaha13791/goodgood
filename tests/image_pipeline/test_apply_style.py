@@ -141,7 +141,7 @@ def generateFrame(tmp_path, pipelineInput: PipelineInput) -> tuple[np.ndarray, l
     """generate()를 돌리고 (첫 프레임 픽셀, 중간 결과 파일 이름 목록)을 돌려준다."""
     meta = generate(pipelineInput, framesDir=tmp_path / "frames", debugDir=tmp_path / "debug")
     folderName = meta.frame_dir.removeprefix("generated/frames/")
-    debugDir = tmp_path / "debug" / folderName
+    debugDir = tmp_path / "debug" / meta.id
     record = json.loads((debugDir / "result.json").read_text(encoding="utf-8"))
     assert record["source"] == "photo", record
     with Image.open(tmp_path / "frames" / folderName / "frame_00.png") as frame:
@@ -181,9 +181,7 @@ def test_style_failure_falls_back_to_default(tmp_path, monkeypatch):
     meta = generate(SNOWMAN_INPUT, framesDir=tmp_path / "frames", debugDir=tmp_path / "debug")
 
     folderName = meta.frame_dir.removeprefix("generated/frames/")
-    record = json.loads(
-        (tmp_path / "debug" / folderName / "result.json").read_text(encoding="utf-8")
-    )
+    record = json.loads((tmp_path / "debug" / meta.id / "result.json").read_text(encoding="utf-8"))
     assert calls  # 스타일 단계까지 와서 실패한 것
     assert record["source"] == "default"
     assert record["photo_error"] == "internal"

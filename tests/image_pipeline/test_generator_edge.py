@@ -4,7 +4,8 @@
 - category_changed_by_c  → category는 받은 값 그대로
 - id_changed_by_c        → id도 받은 값 그대로
 - frames_missing_one     → frame_dir에 늘 6장
-- regenerated_overwrites → 같은 id를 다시 만들면 새 폴더 (test_generator.py)
+- regenerated_overwrites → 같은 id를 다시 만들어도 있던 폴더는 그대로. 사진 그림은 새 폴더
+  (test_generator.py), 기본 그림과 AI 그림은 같은 공용 폴더 (test_reuse.py)
 """
 
 import json
