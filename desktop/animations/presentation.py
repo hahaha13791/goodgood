@@ -163,7 +163,9 @@ class OverlayPresentation(QObject):
     @Slot(QScreen)
     def _screenRemoved(self, screen: QScreen) -> None:
         """분리 신호를 받은 화면은 현재 후보에서 즉시 제외한다."""
-        if self._hasActivePlacement() and (self._screenId or self._hasFrames):
+        if screen is self._screen or (
+            self._hasActivePlacement() and (self._screenId or self._hasFrames)
+        ):
             self._selectScreen(removedScreen=screen)
             self._refreshPosition()
 

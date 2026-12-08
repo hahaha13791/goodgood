@@ -6,7 +6,15 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QAbstractAnimation, QObject, QRect, QVariantAnimation, Signal
+from PySide6.QtCore import (
+    QAbstractAnimation,
+    QCoreApplication,
+    QEvent,
+    QObject,
+    QRect,
+    QVariantAnimation,
+    Signal,
+)
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication
 
@@ -207,5 +215,43 @@ def test_static_image_uses_selected_screen_without_starting_a_timer(
         assert window.overlayWindow.isVisible()
         assert secondary.availableGeometry().contains(window.overlayWindow.geometry())
         assert timeline.state() == QAbstractAnimation.State.Stopped
+    finally:
+        window.close()
+
+
+def test_static_auto_screen_removal_releases_screen_before_next_article(
+    qtApp: QApplication,
+    displays: list[_TestScreen],
+    overlayImagePath: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    primary, secondary = displays
+    monkeypatch.setattr(QGuiApplication, "screenAt", lambda _position: displays[-1])
+    settings = AppSettings(overlay_screen_id=_screenId(secondary, displays))
+    window = MainWindow(settings, configPath=tmp_path / "config.json")
+    try:
+        assert window.updateNewsImage(overlayImagePath)
+        window.showOverlay()
+        window.showSettings()
+        dialog = next(
+            widget for widget in qtApp.topLevelWidgets() if isinstance(widget, SettingsDialog)
+        )
+        dialog.settingsRequested.emit(replace(settings, overlay_screen_id=""))
+        assert window.appSettings.overlay_screen_id == ""
+        assert secondary.availableGeometry().contains(window.overlayWindow.geometry())
+
+        presentation = window.findChild(OverlayPresentation)
+        assert presentation is not None
+        displays.remove(secondary)
+        presentation._screenRemoved(secondary)
+        staticGeometry = window.overlayWindow.geometry()
+        # 분리 신호를 보낸 뒤 Qt가 화면 객체를 삭제하는 흐름을 재현한다.
+        secondary.deleteLater()
+        QCoreApplication.sendPostedEvents(secondary, QEvent.Type.DeferredDelete)
+
+        _showMockArticle(window)
+        assert primary.availableGeometry().contains(staticGeometry)
+        assert primary.availableGeometry().contains(window.overlayWindow.geometry())
     finally:
         window.close()
