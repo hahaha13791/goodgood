@@ -153,16 +153,17 @@ class MainWindow(QMainWindow):
             self._presentation.start()
             self._overlayWindow.show()
 
-    def hideOverlay(self) -> None:
-        """오버레이를 숨기고 예정된 자동 복구를 취소한다."""
-        self._endOverlay(isComplete=False)
+    @Slot()
+    def hideOverlay(self, *, isShown: bool = True) -> None:
+        """오버레이를 닫고 사용자 요청이면 표시한 기사를 봤음으로 처리한다."""
+        self._endOverlay(isShown=isShown)
 
     @Slot()
     def _finishNewsDisplay(self) -> None:
-        """노출 시간이 끝난 경우에만 정상 종료로 처리한다."""
-        self._endOverlay(isComplete=True)
+        """노출 시간이 끝난 기사도 봤음으로 처리한다."""
+        self._endOverlay(isShown=True)
 
-    def _endOverlay(self, *, isComplete: bool) -> None:
+    def _endOverlay(self, *, isShown: bool) -> None:
         article, self._scheduledArticle = self._scheduledArticle, None
         isRestoreCancelled = self.canHideOverlay() and not self._overlayWindow.isVisible()
         self._hasPendingInitialOverlay = False
@@ -174,7 +175,7 @@ class MainWindow(QMainWindow):
             self._overlayWindow.clearFrame()
             self._article = None
             self._newsHover.setArticle(None)
-            self.newsDisplayEnded.emit(article, isComplete)
+            self.newsDisplayEnded.emit(article, isShown)
         if isRestoreCancelled:
             self.overlayControlsChanged.emit()
 
@@ -316,7 +317,7 @@ class MainWindow(QMainWindow):
         previousSettings = self._appSettings
         self._appSettings = settings
         if previousSettings.display_enabled and not settings.display_enabled:
-            self.hideOverlay()
+            self._endOverlay(isShown=False)
         if previousSettings.show_over_other_windows != settings.show_over_other_windows:
             self._setShowOverOtherWindows(settings.show_over_other_windows)
         self._syncOverlayRestrictions()
@@ -352,7 +353,7 @@ class MainWindow(QMainWindow):
     def _closeOverlay(self) -> None:
         """종료 시 표시 예약과 오버레이 리소스를 정리한다."""
         if self._scheduledArticle is not None:
-            self.hideOverlay()
+            self._endOverlay(isShown=False)
         self._hasPendingInitialOverlay = False
         self._dnd.cancelOverlayRestoration()
         self._presentation.stop()

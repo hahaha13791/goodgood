@@ -234,16 +234,18 @@ def test_mock_http_feed_displays_matching_article_and_continues_after_events(
         assert len(list((tmp_path / "frames").rglob("frame_*.png"))) == FRAME_COUNT
 
         openCard(window, article, hoverOverlay).click()
-        waitFor(lambda: bool(eventResponses(server, "opened", article.id)))
         assert openedUrls == [article.url]
-        assert [record.status for record in eventResponses(server, "opened", article.id)] == [
-            eventStatus
-        ]
+        waitFor(
+            lambda: all(eventResponses(server, kind, article.id) for kind in ("shown", "opened"))
+        )
+        for event in ("shown", "opened"):
+            assert [record.status for record in eventResponses(server, event, article.id)] == [
+                eventStatus
+            ]
 
         endExposure(window)
         assert not window.overlayWindow.isVisible()
         waitFor(scheduler._timer.isActive)
-        assert not eventResponses(server, "shown", article.id)
 
         scheduler._timer.timeout.emit()
         waitFor(window.overlayWindow.isVisible)
@@ -255,6 +257,7 @@ def test_mock_http_feed_displays_matching_article_and_continues_after_events(
         assert [record.status for record in eventResponses(server, "shown", following.id)] == [
             eventStatus
         ]
+        assert len(eventResponses(server, "shown", article.id)) == 1
         if eventStatus == 500:
             waitFor(lambda: "뉴스 shown 이벤트를 보내지 못했습니다" in caplog.text)
             assert "뉴스 opened 이벤트를 보내지 못했습니다" in caplog.text
@@ -432,20 +435,22 @@ def test_b_server_http_feed_collects_health_displays_and_persists_events(
         assert len(frames) == FRAME_COUNT and all(record.status == 200 for record in frames)
         openCard(window, article, hoverOverlay).click()
         waitFor(lambda: bool(eventResponses(server, "opened", article.id)))
+        waitFor(lambda: bool(eventResponses(server, "shown", article.id)))
         endExposure(window)
         waitFor(scheduler._timer.isActive)
-        assert not eventResponses(server, "shown", article.id)
 
         seedReadyArticle(dbPath, following)
         scheduler._timer.timeout.emit()
         waitFor(window.overlayWindow.isVisible)
         openCard(window, following, hoverOverlay)
-        endExposure(window)
+        window.toggleOverlay()
+        assert window.overlayWindow.isHidden()
         waitFor(lambda: bool(eventResponses(server, "shown", following.id)))
         waitFor(scheduler._timer.isActive)
 
         assert any(record.path == "/health" and record.status == 200 for record in server.records)
         assert [record.status for record in eventResponses(server, "opened", article.id)] == [204]
+        assert [record.status for record in eventResponses(server, "shown", article.id)] == [204]
         assert [record.status for record in eventResponses(server, "shown", following.id)] == [204]
         assert frameResponses(server) == frames
         scheduler._timer.timeout.emit()
@@ -462,7 +467,9 @@ def test_b_server_http_feed_collects_health_displays_and_persists_events(
                 "SELECT id, shown_count, last_shown_at, opened_at FROM article_views"
             )
             rows = {row["id"]: row for row in values}
-        assert rows[article.id]["shown_count"] == 0
+        assert rows[article.id]["shown_count"] == 1
+        assert rows[article.id]["last_shown_at"] is not None
         assert rows[article.id]["opened_at"] is not None
         assert rows[following.id]["shown_count"] == 1
         assert rows[following.id]["last_shown_at"] is not None
+        assert rows[following.id]["opened_at"] is None
