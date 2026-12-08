@@ -5,6 +5,7 @@ from dataclasses import replace
 from PySide6.QtCore import Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -69,6 +70,9 @@ class SettingsDialog(QDialog):
         serverUrl: str = SERVER_URL,
     ) -> None:
         """현재 설정의 입력 항목과 서버 상태 영역을 표시한다."""
+        app = QApplication.instance()
+        if not isinstance(app, QApplication):
+            raise RuntimeError("설정 창을 열려면 QApplication이 필요합니다.")
         super().__init__(parent)
         self._appSettings = appSettings
         self.setWindowTitle("설정")
@@ -100,8 +104,6 @@ class SettingsDialog(QDialog):
         self._overlayScreen.setObjectName("overlayScreen")
         self._overlayScreen.setAccessibleName("표시 화면")
         self._refreshScreenChoices()
-        app = QGuiApplication.instance()
-        assert app is not None
         app.screenAdded.connect(self._scheduleScreenRefresh)
         app.screenRemoved.connect(self._scheduleScreenRefresh)
         app.primaryScreenChanged.connect(self._scheduleScreenRefresh)

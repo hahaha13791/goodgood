@@ -36,7 +36,8 @@ class OverlayPresentation(QObject):
         self._timeline.valueChanged.connect(self._applyPresentation)
         self._timeline.finished.connect(self.finished)
         app = QGuiApplication.instance()
-        assert isinstance(app, QGuiApplication)
+        if not isinstance(app, QGuiApplication):
+            raise RuntimeError("오버레이의 화면 변경을 감지하려면 QGuiApplication이 필요합니다.")
         app.screenAdded.connect(self._refreshScreens)
         app.screenRemoved.connect(self._screenRemoved)
         app.primaryScreenChanged.connect(self._refreshScreens)
