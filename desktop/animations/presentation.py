@@ -115,8 +115,7 @@ class OverlayPresentation(QObject):
         return (
             self._screen is not None
             or self._timeline.state() != QAbstractAnimation.State.Stopped
-            or self._overlay.isVisible()
-            and self._overlay.hasFrame()
+            or (self._overlay.isVisible() and self._overlay.hasFrame())
         )
 
     def _selectScreen(
