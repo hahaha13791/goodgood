@@ -18,7 +18,6 @@ from PySide6.QtWidgets import (
 )
 
 from desktop.settings import app_rules
-from desktop.settings import settings_dialog as dialog_module
 from desktop.settings.settings_dialog import SettingsDialog
 from desktop.settings.settings_store import DEFAULT_SETTINGS, AppSettings, normalizeExecutablePath
 from desktop.system.displays import ScreenChoice
@@ -70,7 +69,9 @@ def test_screen_choices_keep_unsaved_selection_when_disconnected(
     primary = ScreenChoice("primary-id", availableScreen, "기본 모니터")
     secondary = ScreenChoice("other-id", availableScreen, "보조 모니터")
     choices = [primary, secondary]
-    monkeypatch.setattr(dialog_module, "screenChoices", lambda *_args: tuple(choices))
+    monkeypatch.setattr(
+        "desktop.settings.settings_dialog.screenChoices", lambda *_args: tuple(choices)
+    )
     dialog = SettingsDialog(DEFAULT_SETTINGS)
     try:
         screenChoice = dialog.findChild(QComboBox, "overlayScreen")
