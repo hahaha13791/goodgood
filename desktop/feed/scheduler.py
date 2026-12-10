@@ -197,9 +197,9 @@ class NewsScheduler(QObject):
         self._finishWithoutDisplay(ManualRequestOutcome.IMAGE_UNAVAILABLE)
 
     @Slot(object, bool)
-    def _displayEnded(self, article: NextItem, isComplete: bool) -> None:
+    def _displayEnded(self, article: NextItem, isShown: bool) -> None:
         if self._isRunning and self._phase is _Phase.PRESENTING:
-            if isComplete and not self._hasOpenedArticle:
+            if isShown and not self._hasOpenedArticle:
                 self._events.sendEvent(EventIn(id=article.id, event="shown"))
             self._scheduleNext()
 
@@ -207,6 +207,7 @@ class NewsScheduler(QObject):
     def _articleOpened(self, article: NextItem) -> None:
         if self._phase is _Phase.PRESENTING and not self._hasOpenedArticle:
             self._hasOpenedArticle = True
+            self._events.sendEvent(EventIn(id=article.id, event="shown"))
             self._events.sendEvent(EventIn(id=article.id, event="opened"))
 
     @Slot(object, object)

@@ -159,15 +159,20 @@ class MainWindow(QMainWindow):
             self._overlayWindow.show()
 
     def hideOverlay(self) -> None:
-        """오버레이를 숨기고 예정된 자동 복구를 취소한다."""
-        self._endOverlay(isComplete=False)
+        """시스템 정리 시 오버레이를 닫고 노출로 기록하지 않는다."""
+        self._endOverlay(isShown=False)
+
+    @Slot()
+    def dismissOverlay(self) -> None:
+        """사용자가 직접 닫으면 표시했던 기사를 노출로 기록한다."""
+        self._endOverlay(isShown=True)
 
     @Slot()
     def _finishNewsDisplay(self) -> None:
-        """노출 시간이 끝난 경우에만 정상 종료로 처리한다."""
-        self._endOverlay(isComplete=True)
+        """노출 시간이 끝난 기사도 봤음으로 처리한다."""
+        self._endOverlay(isShown=True)
 
-    def _endOverlay(self, *, isComplete: bool) -> None:
+    def _endOverlay(self, *, isShown: bool) -> None:
         article, self._scheduledArticle = self._scheduledArticle, None
         isRestoreCancelled = self.canHideOverlay() and not self._overlayWindow.isVisible()
         self._hasPendingInitialOverlay = False
@@ -179,7 +184,7 @@ class MainWindow(QMainWindow):
             self._overlayWindow.clearFrame()
             self._article = None
             self._newsHover.setArticle(None)
-            self.newsDisplayEnded.emit(article, isComplete)
+            self.newsDisplayEnded.emit(article, isShown)
         if isRestoreCancelled:
             self.overlayControlsChanged.emit()
 
@@ -225,7 +230,7 @@ class MainWindow(QMainWindow):
     def toggleOverlay(self) -> None:
         """오버레이를 전환하거나 자동 숨김 중 복구를 취소한다."""
         if self.canHideOverlay():
-            self.hideOverlay()
+            self.dismissOverlay()
         else:
             self.showOverlay()
 

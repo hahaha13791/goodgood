@@ -469,6 +469,36 @@ def test_overlay_actions_preserve_the_existing_overlay_in_the_background(
     assert trayIcons[0].isVisible()
 
 
+def test_hiding_scheduled_news_from_tray_marks_it_shown_once(
+    systemTray: SystemTray,
+    trayIcons: list[QSystemTrayIcon],
+    mainWindow: MainWindow,
+    overlayImagePath: Path,
+) -> None:
+    """트레이에서 표시 중인 기사를 숨기면 한 번만 본 기사로 처리한다."""
+    assert systemTray.start()
+    menu = trayIcons[0].contextMenu()
+    assert menu is not None
+    hideAction = _findAction(menu, "오버레이 숨기기")
+    ended = QSignalSpy(mainWindow.newsDisplayEnded)
+    frameDir = overlayImagePath.parent
+    article = NextItem(
+        id=frameDir.name,
+        category="life",
+        title="표시 중인 기사",
+        url="https://example.com/news/current",
+        frames_url=f"/frames/{frameDir.name}/",
+    )
+    assert mainWindow.showNewsArticle(frameDir, article)
+    assert mainWindow.overlayWindow.isVisible() and hideAction.isEnabled()
+
+    hideAction.trigger()
+    assert mainWindow.overlayWindow.isHidden() and not hideAction.isEnabled()
+    hideAction.trigger()
+
+    assert ended.count() == 1 and ended.at(0) == [article, True]
+
+
 @pytest.mark.usefixtures("preparedOverlay")
 @pytest.mark.parametrize("overlayVisible", (False, True), ids=("hidden", "shown"))
 def test_news_actions_pause_and_resume_independently_of_window_visibility(

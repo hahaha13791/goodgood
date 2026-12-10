@@ -561,33 +561,65 @@ def test_saving_rules_uses_last_external_app_while_settings_has_focus(
     original = window.appSettings
     run.saveSettings(replace(original, app_display_rules=((_ALLOWED_APP_PATH, "hide"),)))
     assert window.overlayWindow.isHidden() and window.canHideOverlay()
+    assert not run.events.events
 
-    window.hideOverlay()
+    window.dismissOverlay()
     run.saveSettings(original)
     assert window.overlayWindow.isHidden() and not window.canHideOverlay()
-    assert run.news.requests == 1 and not run.events.events
+    assert run.news.requests == 1
+    assert run.events.events == [EventIn(id=run.article.id, event="shown")]
 
 
-def test_manual_hiding_during_fullscreen_cancels_restore_and_restarts_wait(
-    runningSchedule: RunningSchedule,
+@pytest.mark.parametrize("isFullscreen", (False, True), ids=("visible", "auto-hidden"))
+def test_hotkey_dismissal_reports_shown_and_restarts_wait(
+    runningSchedule: RunningSchedule, isFullscreen: bool
 ) -> None:
-    """사용자가 전체화면 중 숨긴 기사는 다시 표시되지 않는다."""
+    """단축키로 닫은 기사를 한 번 기록하고 자동 복구를 취소한다."""
     run = runningSchedule
     run.showArticle()
-    run.window.setFullscreen(True)
-    run.window.hideOverlay()
+    if isFullscreen:
+        run.window.setFullscreen(True)
+        assert run.window.overlayWindow.isHidden() and not run.events.events
+
+    run.window.toggleOverlay()
     run.window.setFullscreen(False)
     assert run.window.overlayWindow.isHidden() and run.news.requests == 1
-    assert not run.events.events
+    assert run.events.events == [EventIn(id=run.article.id, event="shown")]
     assert run.window._presentation._timeline.state() == QAbstractAnimation.State.Stopped
     run.elapseInterval()
     assert run.news.requests == 2
 
 
+def test_programmatic_hide_does_not_report_shown(runningSchedule: RunningSchedule) -> None:
+    """내부 정리 함수로 오버레이를 닫아도 기사 노출을 기록하지 않는다."""
+    run = runningSchedule
+    run.showArticle()
+
+    run.window.hideOverlay()
+
+    assert run.window.overlayWindow.isHidden() and not run.events.events
+    assert run.schedule._timer.isActive()
+
+
+@pytest.mark.parametrize("isDisabling", (False, True), ids=("shutdown", "display-off"))
+def test_ending_display_without_dismissing_article_does_not_report_shown(
+    runningSchedule: RunningSchedule, isDisabling: bool
+) -> None:
+    """앱 종료나 전역 표시 끄기로 중단한 기사는 닫기 이벤트로 세지 않는다."""
+    run = runningSchedule
+    run.showArticle()
+    if isDisabling:
+        run.saveOptions(isEnabled=False)
+    else:
+        run.schedule.stop()
+    assert run.window.overlayWindow.isHidden() and not run.events.events
+    assert not run.schedule._timer.isActive()
+
+
 def test_normal_expiry_reports_shown_and_network_failure_does_not_stop_schedule(
     runningSchedule: RunningSchedule,
 ) -> None:
-    """실제로 표시한 기사의 정상 종료만 기록하고 이벤트 실패 뒤에도 조회한다."""
+    """노출 시간이 끝난 기사를 기록하고 이벤트 실패 뒤에도 다시 조회한다."""
     run = runningSchedule
     run.showArticle()
     run.window.setFullscreen(True)
@@ -602,10 +634,12 @@ def test_normal_expiry_reports_shown_and_network_failure_does_not_stop_schedule(
     assert run.news.requests == 2
 
 
-def test_successful_open_is_recorded_once_and_suppresses_expiry_event(
+@pytest.mark.parametrize("isDismissed", (False, True), ids=("expiry", "dismiss"))
+def test_successful_open_reports_shown_and_opened_once_per_display(
     runningSchedule: RunningSchedule,
     monkeypatch: pytest.MonkeyPatch,
     hoverOverlay: Callable[[OverlayWindow], None],
+    isDismissed: bool,
 ) -> None:
     """실패한 원문 열기는 기록하지 않고 성공한 원문 열기는 노출당 한 번 기록한다."""
     run = runningSchedule
@@ -619,12 +653,23 @@ def test_successful_open_is_recorded_once_and_suppresses_expiry_event(
     button.click()
     assert not run.events.events
     button.click()
+    shown = EventIn(id=run.article.id, event="shown")
+    opened = EventIn(id=run.article.id, event="opened")
+    assert run.events.events == [shown, opened]
     button.click()
-    window.setFullscreen(True)
-    window.setFullscreen(False)
-    window._presentation._timeline.setCurrentTime(PRESENTATION_DURATION_MS)
-    assert run.events.events == [EventIn(id=run.article.id, event="opened")]
+    if isDismissed:
+        window.dismissOverlay()
+    else:
+        window.setFullscreen(True)
+        window.setFullscreen(False)
+        window._presentation._timeline.setCurrentTime(PRESENTATION_DURATION_MS)
+    assert run.events.events == [shown, opened]
     assert window.overlayWindow.isHidden() and run.schedule._timer.isActive()
+
+    run.elapseInterval()
+    run.showArticle()
+    window.dismissOverlay()
+    assert run.events.events == [shown, opened, shown]
 
 
 def test_local_history_write_failure_keeps_shown_event(
