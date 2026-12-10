@@ -3,7 +3,9 @@
 from dataclasses import replace
 
 from PySide6.QtCore import Qt, QTimer, Signal, Slot
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -21,6 +23,7 @@ from desktop.settings.app_rules import AppRulesEditor
 from desktop.settings.server_status import SettingsStatus
 from desktop.settings.settings_store import ALLOWED_DISPLAY_INTERVALS, AppSettings
 from desktop.settings.settings_style import SETTINGS_STYLE
+from desktop.system.displays import screenChoices
 from shared.config import SERVER_URL
 
 _DIALOG_WIDTH = 520
@@ -67,6 +70,9 @@ class SettingsDialog(QDialog):
         serverUrl: str = SERVER_URL,
     ) -> None:
         """현재 설정의 입력 항목과 서버 상태 영역을 표시한다."""
+        app = QApplication.instance()
+        if not isinstance(app, QApplication):
+            raise RuntimeError("설정 창을 열려면 QApplication이 필요합니다.")
         super().__init__(parent)
         self._appSettings = appSettings
         self.setWindowTitle("설정")
@@ -94,6 +100,13 @@ class SettingsDialog(QDialog):
             "다른 창 위에 표시", appSettings.show_over_other_windows, displayGroup
         )
         self._showOverOtherWindows.setObjectName("showOverOtherWindows")
+        self._overlayScreen = QComboBox(displayGroup)
+        self._overlayScreen.setObjectName("overlayScreen")
+        self._overlayScreen.setAccessibleName("표시 화면")
+        self._refreshScreenChoices()
+        app.screenAdded.connect(self._scheduleScreenRefresh)
+        app.screenRemoved.connect(self._scheduleScreenRefresh)
+        app.primaryScreenChanged.connect(self._scheduleScreenRefresh)
 
         displayLayout = QFormLayout(displayGroup)
         displayLayout.addRow(self._displayEnabled.accessibleName(), self._displayEnabled)
@@ -103,6 +116,7 @@ class SettingsDialog(QDialog):
             self._showOverOtherWindows.accessibleName(), self._showOverOtherWindows
         )
         displayLayout.setAlignment(self._showOverOtherWindows, Qt.AlignmentFlag.AlignLeft)
+        displayLayout.addRow(self._overlayScreen.accessibleName(), self._overlayScreen)
 
         self._appRules = AppRulesEditor(appSettings, content)
         serverStatus = SettingsStatus(serverUrl, content)
@@ -196,6 +210,28 @@ class SettingsDialog(QDialog):
         self._saveError.show()
 
     @Slot()
+    def _scheduleScreenRefresh(self) -> None:
+        """화면 연결 상태가 반영된 뒤 표시 화면 목록을 갱신한다."""
+        QTimer.singleShot(0, self, self._refreshScreenChoices)
+
+    @Slot()
+    def _refreshScreenChoices(self) -> None:
+        """연결 상태가 바뀌어도 저장 전 선택한 값은 유지한다."""
+        screenId = self._overlayScreen.currentData()
+        if screenId is None:
+            screenId = self._appSettings.overlay_screen_id
+
+        self._overlayScreen.clear()
+        self._overlayScreen.addItem("자동 (포인터가 있는 화면)", "")
+        for choice in screenChoices(QGuiApplication.screens(), QGuiApplication.primaryScreen()):
+            self._overlayScreen.addItem(choice.label, choice.screenId)
+        index = self._overlayScreen.findData(screenId)
+        if index < 0:
+            index = self._overlayScreen.count()
+            self._overlayScreen.addItem("연결 안 됨 (기본 모니터에 표시)", screenId)
+        self._overlayScreen.setCurrentIndex(index)
+
+    @Slot()
     def _requestSave(self) -> None:
         """화면에서 편집한 값만 기존 설정에 반영해 저장을 요청한다."""
         self._saveError.hide()
@@ -207,5 +243,6 @@ class SettingsDialog(QDialog):
                 show_over_other_windows=self._showOverOtherWindows.isChecked(),
                 unlisted_app_action=self._appRules.unlistedAppAction(),
                 app_display_rules=self._appRules.appDisplayRules(),
+                overlay_screen_id=self._overlayScreen.currentData(),
             )
         )

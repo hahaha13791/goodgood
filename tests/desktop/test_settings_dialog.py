@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 from desktop.settings import app_rules
 from desktop.settings.settings_dialog import SettingsDialog
 from desktop.settings.settings_store import DEFAULT_SETTINGS, AppSettings, normalizeExecutablePath
+from desktop.system.displays import ScreenChoice
 from desktop.system.do_not_disturb import RunningApp
 
 
@@ -51,11 +52,70 @@ def test_dialog_displays_current_settings(qtApp: QApplication, appSettings: AppS
     displayEnabled = dialog.findChild(QCheckBox, "displayEnabled")
     interval = dialog.findChild(QComboBox, "displayInterval")
     showOverOtherWindows = dialog.findChild(QCheckBox, "showOverOtherWindows")
+    screenChoice = dialog.findChild(QComboBox, "overlayScreen")
     assert displayEnabled is not None and interval is not None and showOverOtherWindows is not None
     assert displayEnabled.isChecked() == appSettings.display_enabled
     assert [interval.itemData(index) for index in range(interval.count())] == [15, 30, 60]
     assert interval.currentData() == appSettings.display_interval_minutes
     assert showOverOtherWindows.isChecked() == appSettings.show_over_other_windows
+    assert screenChoice.currentData() == appSettings.overlay_screen_id
+
+
+def test_screen_choices_keep_unsaved_selection_when_disconnected(
+    qtApp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """목록을 갱신해도 편집 중인 화면과 재연결하면 돌아갈 화면을 보존한다."""
+    availableScreen = qtApp.primaryScreen()
+    primary = ScreenChoice("primary-id", availableScreen, "기본 모니터")
+    secondary = ScreenChoice("other-id", availableScreen, "보조 모니터")
+    choices = [primary, secondary]
+    monkeypatch.setattr(
+        "desktop.settings.settings_dialog.screenChoices", lambda *_args: tuple(choices)
+    )
+    dialog = SettingsDialog(DEFAULT_SETTINGS)
+    try:
+        screenChoice = dialog.findChild(QComboBox, "overlayScreen")
+        assert [screenChoice.itemData(i) for i in range(screenChoice.count())] == [
+            "",
+            "primary-id",
+            "other-id",
+        ]
+        screenChoice.setCurrentIndex(screenChoice.findData("other-id"))
+        choices.remove(secondary)
+        dialog._scheduleScreenRefresh()
+        qtApp.processEvents()
+        assert screenChoice.currentData() == "other-id"
+        assert "기본 모니터에 표시" in screenChoice.currentText()
+
+        choices.append(secondary)
+        dialog._scheduleScreenRefresh()
+        qtApp.processEvents()
+        assert screenChoice.currentData() == "other-id"
+        assert screenChoice.currentText() == "보조 모니터"
+
+        requested = QSignalSpy(dialog.settingsRequested)
+        buttons = dialog.findChild(QDialogButtonBox)
+        buttons.button(QDialogButtonBox.StandardButton.Save).click()
+        assert requested.at(0)[0] == replace(DEFAULT_SETTINGS, overlay_screen_id="other-id")
+    finally:
+        dialog.close()
+
+
+def test_disconnected_saved_screen_and_automatic_option_are_selectable(qtApp: QApplication) -> None:
+    """연결이 끊긴 저장 대상이 보이고 자동으로 바꿔 저장할 수 있다."""
+    dialog = SettingsDialog(replace(DEFAULT_SETTINGS, overlay_screen_id="missing-screen"))
+    try:
+        screenChoice = dialog.findChild(QComboBox, "overlayScreen")
+        assert screenChoice.currentData() == "missing-screen"
+        assert "연결 안 됨" in screenChoice.currentText()
+
+        requested = QSignalSpy(dialog.settingsRequested)
+        screenChoice.setCurrentIndex(0)
+        buttons = dialog.findChild(QDialogButtonBox)
+        buttons.button(QDialogButtonBox.StandardButton.Save).click()
+        assert requested.at(0)[0] == DEFAULT_SETTINGS
+    finally:
+        dialog.close()
 
 
 def test_save_requests_changed_values_and_preserves_hotkey(settingsDialog: SettingsDialog) -> None:
@@ -151,6 +211,7 @@ def test_short_dialog_scrolls_to_keyboard_focus_and_keeps_footer_visible(
         for fieldName in (
             "displayInterval",
             "showOverOtherWindows",
+            "overlayScreen",
             "unlistedAppAction",
             "ruleApps",
             "refreshRuleApps",

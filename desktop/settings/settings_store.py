@@ -26,6 +26,7 @@ class AppSettings:
     toggle_hotkey: str = "Ctrl+Alt+N"
     unlisted_app_action: str = "show"
     app_display_rules: tuple[tuple[str, str], ...] = ()
+    overlay_screen_id: str = ""
 
 
 DEFAULT_SETTINGS = AppSettings()
@@ -132,6 +133,8 @@ def _normalizeSettingValue(
         raise ValueError(f"{ALLOWED_DISPLAY_INTERVALS} 중 하나여야 합니다.")
     if key == "unlisted_app_action" and value not in _APP_DISPLAY_ACTIONS:
         raise ValueError("표시 동작은 show 또는 hide여야 합니다.")
+    if key == "overlay_screen_id" and value and not value.strip():
+        raise ValueError("화면 ID는 공백만 있는 값일 수 없습니다.")
     return value
 
 

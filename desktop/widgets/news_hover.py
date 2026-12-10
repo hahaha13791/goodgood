@@ -1,5 +1,7 @@
 """오버레이 호버로 뉴스 카드를 표시하고 두 창 사이 이동을 이어 준다."""
 
+from collections.abc import Callable
+
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, QTimer, Signal, Slot
 from PySide6.QtGui import QEnterEvent, QGuiApplication, QMouseEvent
 
@@ -45,11 +47,19 @@ class NewsHover(QObject):
 
     hoverChanged = Signal(bool)
 
-    def __init__(self, overlay: OverlayWindow, card: NewsCard, parent: QObject) -> None:
+    def __init__(
+        self,
+        overlay: OverlayWindow,
+        card: NewsCard,
+        parent: QObject,
+        *,
+        displayWorkArea: Callable[[], QRect | None] | None = None,
+    ) -> None:
         """두 창의 포인터 이벤트를 관찰할 필터와 닫기 타이머를 연결한다."""
         super().__init__(parent)
         self._overlay = overlay
         self._card = card
+        self._displayWorkArea = displayWorkArea
         self._hasArticle = False
         self._isHovering = False
         self._pointerEntryPosition: QPoint | None = None
@@ -68,6 +78,11 @@ class NewsHover(QObject):
             self.clear()
             return
         self._card.setArticle(article)
+        self.refreshPosition()
+
+    @Slot()
+    def refreshPosition(self) -> None:
+        """열린 카드가 있다면 바뀐 작업 영역에 맞춰 위치를 갱신한다."""
         if self._isHovering:
             self._positionCard()
 
@@ -139,9 +154,11 @@ class NewsHover(QObject):
     def _positionCard(self) -> None:
         """현재 오버레이가 놓인 모니터의 작업 영역에서 카드 위치를 갱신한다."""
         overlayRect = self._overlay.geometry()
-        screen = QGuiApplication.screenAt(overlayRect.center()) or self._overlay.screen()
-        if screen is None:
-            return
-        workArea = screen.availableGeometry()
+        workArea = self._displayWorkArea() if self._displayWorkArea is not None else None
+        if workArea is None:
+            screen = QGuiApplication.screenAt(overlayRect.center()) or self._overlay.screen()
+            if screen is None:
+                return
+            workArea = screen.availableGeometry()
         self._card.resize(self._card.sizeHint().boundedTo(workArea.size()))
         self._card.move(cardPosition(workArea, overlayRect, self._card.size()))
