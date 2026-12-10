@@ -110,4 +110,7 @@ class OverlayWindow(QWidget):
         with QPainter(self) as painter:
             # 투명한 픽셀도 새 이미지 값으로 덮어써 이전 이미지가 비치지 않게 한다.
             painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+            painter.setRenderHint(
+                QPainter.RenderHint.SmoothPixmapTransform, self.size() != self._image.size()
+            )
             painter.drawImage(self.rect(), self._image)

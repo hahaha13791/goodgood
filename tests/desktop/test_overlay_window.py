@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -108,6 +108,21 @@ def test_renders_png_at_original_size_with_alpha(
     assert rendered.pixelColor(0, 0).alpha() == 0
     assert rendered.pixelColor(5, 3) == QColor(220, 40, 10)
     assert rendered.pixelColor(12, 6) == QColor(0, 0, 255, 128)
+
+
+def test_downscaling_blends_neighboring_pixels(overlayWindow: OverlayWindow) -> None:
+    """작은 작업 영역에서 프레임을 줄일 때 인접한 픽셀의 색을 보간한다."""
+    frame = QImage(2, 2, QImage.Format.Format_ARGB32)
+    frame.fill(QColor(255, 0, 0))
+    frame.setPixelColor(1, 0, QColor(0, 0, 255))
+    frame.setPixelColor(1, 1, QColor(0, 0, 255))
+    overlayWindow.setFrameSizeLimit(QSize(1, 1))
+    overlayWindow.setFrame(frame)
+
+    rendered = overlayWindow.grab().toImage()
+    color = rendered.pixelColor(0, 0)
+    assert rendered.size() == QSize(1, 1)
+    assert 0 < color.red() < 255 and 0 < color.blue() < 255
 
 
 def test_refreshes_visible_overlay_when_same_file_is_replaced(
