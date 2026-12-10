@@ -1,10 +1,18 @@
 """플립북과 오버레이의 진입, 이동, 퇴장 시점을 연결한다."""
 
-from PySide6.QtCore import QAbstractAnimation, QObject, QRect, QVariantAnimation, Signal, Slot
+from PySide6.QtCore import (
+    QAbstractAnimation,
+    QObject,
+    QPoint,
+    QRect,
+    QVariantAnimation,
+    Signal,
+    Slot,
+)
 from PySide6.QtGui import QCursor, QGuiApplication, QImage, QScreen
 
 from desktop.animations.flipbook import FlipbookPlayer
-from desktop.animations.motion import bottomEdgePosition
+from desktop.animations.motion import roamingPosition
 from desktop.overlay_window import OverlayWindow
 from desktop.system.displays import screenChoices
 
@@ -15,7 +23,7 @@ PRESENTATION_DURATION_MS = DISPLAY_DURATION_MS + FADE_OUT_MS
 
 
 class OverlayPresentation(QObject):
-    """기존 오버레이에서 프레임 재생과 화면 가장자리 이동을 관리한다."""
+    """기존 오버레이에서 프레임 재생과 작업 영역 안의 이동을 관리한다."""
 
     finished = Signal()
     workAreaChanged = Signal()
@@ -64,6 +72,7 @@ class OverlayPresentation(QObject):
     def useStaticImage(self) -> None:
         """현재 정지 이미지를 덮지 않고 기존 재생을 끝낸다."""
         self._hasFrames = False
+        self._overlay.setFrameSizeLimit(None)
         self.stop()
 
     def start(self) -> None:
@@ -191,10 +200,16 @@ class OverlayPresentation(QObject):
 
     def _positionOverlay(self, elapsed: float) -> None:
         workArea = self.workArea()
-        if workArea is not None:
-            position = bottomEdgePosition(
-                workArea,
-                self._overlay.size(),
-                elapsed / DISPLAY_DURATION_MS,
+        if workArea is None or workArea.isEmpty():
+            return
+        if self._hasFrames:
+            self._overlay.setFrameSizeLimit(workArea.size())
+            position = roamingPosition(
+                workArea, self._overlay.size(), elapsed / DISPLAY_DURATION_MS
             )
-            self._overlay.move(position)
+        else:
+            position = QPoint(
+                workArea.x(),
+                workArea.y() + max(0, workArea.height() - self._overlay.height()),
+            )
+        self._overlay.move(position)
