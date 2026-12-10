@@ -13,9 +13,7 @@ PySide6
 fastapi
 uvicorn
 apscheduler
-feedparser
 beautifulsoup4
-# 분석 AI SDK는 모델을 정한 뒤 추가
 
 # ── C 이미지 자동화 ──
 pillow
