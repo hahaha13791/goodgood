@@ -8,10 +8,12 @@ from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from itertools import cycle
 from pathlib import Path
 from threading import Thread
 from time import monotonic, sleep
+from typing import Literal
 
 import pytest
 import uvicorn
@@ -19,14 +21,18 @@ from PySide6.QtCore import QEvent, QTimer, QUrl, QVariantAnimation
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QTextBrowser
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from desktop.feed.api_client import EventClient
 from desktop.feed.scheduler import NewsScheduler
 from desktop.main_window import MainWindow
 from desktop.overlay_window import OverlayWindow
 from desktop.widgets import news_card
+from image_pipeline import generator
+from image_pipeline.processors import ai_image
 from server import api, db
 from server.services import image_jobs
 from shared.mock import MOCK_DIR, mock_server
-from shared.schemas import FRAME_COUNT, EventIn, NextItem
+from shared.schemas import FRAME_COUNT, EventIn, FrameMeta, NextItem
+from shared.schemas.frames import FRAMES_PREFIX
 
 
 @dataclass(frozen=True)
@@ -362,16 +368,17 @@ def test_local_cache_access_error_is_logged_and_feed_recovers(
         assert len(frameResponses(server)) == FRAME_COUNT
 
 
-def seedReadyArticle(dbPath: Path, article: NextItem) -> None:
+def seedArticle(dbPath: Path, article: NextItem, *, status: Literal["analyzed", "ready"]) -> None:
     """기존 B DB 스키마에 목업 기사와 완료된 수집 시각을 넣는다."""
     collectedAt = db.toDbTime(datetime.now(db.KST))
     frameFolder = article.frames_url.removeprefix("/frames/").rstrip("/")
+    frameDir = f"{FRAMES_PREFIX}{frameFolder}" if status == "ready" else None
     with closing(db.connect(dbPath)) as connection, connection:
         connection.execute(
             """INSERT INTO articles (
                 id, url, title, source, summary, published_at, collected_at, status, category,
                 object_en, object_type, object_candidates, importance, frame_dir
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, 3, ?)""",
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 3, ?)""",
             (
                 article.id,
                 article.url,
@@ -380,17 +387,30 @@ def seedReadyArticle(dbPath: Path, article: NextItem) -> None:
                 article.summary,
                 article.published_at,
                 collectedAt,
+                status,
                 article.category,
                 article.object_en,
                 article.object_type,
                 json.dumps(article.object_candidates),
-                f"generated/frames/{frameFolder}",
+                frameDir,
             ),
         )
         connection.execute(
             "INSERT INTO collect_runs (started_at, finished_at, ok) VALUES (?, ?, 1)",
             (collectedAt, collectedAt),
         )
+
+
+def useBStorage(monkeypatch: pytest.MonkeyPatch, dbPath: Path, framesDir: Path) -> None:
+    """B의 SQLite 연결과 두 프레임 조회 경로를 테스트 데이터에 연결한다."""
+
+    def tempConnection() -> Iterator[sqlite3.Connection]:
+        with closing(db.connect(dbPath)) as connection:
+            yield connection
+
+    monkeypatch.setitem(api.app.dependency_overrides, api.getConnection, tempConnection)
+    monkeypatch.setattr(api, "FRAMES_DIR", framesDir)
+    monkeypatch.setattr(image_jobs, "FRAMES_DIR", framesDir)
 
 
 def test_b_server_http_feed_collects_health_displays_and_persists_events(
@@ -409,15 +429,8 @@ def test_b_server_http_feed_collects_health_displays_and_persists_events(
         }
     )
     dbPath = tmp_path / "news.db"
-    seedReadyArticle(dbPath, article)
-
-    def tempConnection() -> Iterator[sqlite3.Connection]:
-        with closing(db.connect(dbPath)) as connection:
-            yield connection
-
-    monkeypatch.setitem(api.app.dependency_overrides, api.getConnection, tempConnection)
-    monkeypatch.setattr(api, "FRAMES_DIR", MOCK_DIR / "frames")
-    monkeypatch.setattr(image_jobs, "FRAMES_DIR", MOCK_DIR / "frames")
+    seedArticle(dbPath, article, status="ready")
+    useBStorage(monkeypatch, dbPath, MOCK_DIR / "frames")
     monkeypatch.setattr(news_card.QDesktopServices, "openUrl", lambda _url: True)
     with serve(api.app) as server, runFeed(server.url, tmp_path) as (window, scheduler):
         scheduler.start()
@@ -439,7 +452,7 @@ def test_b_server_http_feed_collects_health_displays_and_persists_events(
         endExposure(window)
         waitFor(scheduler._timer.isActive)
 
-        seedReadyArticle(dbPath, following)
+        seedArticle(dbPath, following, status="ready")
         scheduler._timer.timeout.emit()
         waitFor(window.overlayWindow.isVisible)
         openCard(window, following, hoverOverlay)
@@ -473,3 +486,65 @@ def test_b_server_http_feed_collects_health_displays_and_persists_events(
         assert rows[following.id]["shown_count"] == 1
         assert rows[following.id]["last_shown_at"] is not None
         assert rows[following.id]["opened_at"] is None
+
+
+def test_generated_default_frames_reach_desktop_and_record_dismissal(
+    qtApp: QApplication,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    hoverOverlay: Callable[[OverlayWindow], None],
+) -> None:
+    """C 기본 그림을 B가 준비하면 A가 HTTP로 받아 표시하고 직접 닫기를 한 번 기록한다."""
+    article = mock_server.nextItems[0]
+    dbPath = tmp_path / "news.db"
+    framesDir = tmp_path / "generated" / "frames"
+    debugDir = tmp_path / "generated" / "debug"
+    desktopDir = tmp_path / "desktop"
+    seedArticle(dbPath, article, status="analyzed")
+    useBStorage(monkeypatch, dbPath, framesDir)
+    # 실제 C 진입점을 거치되, 기존 AI 그림과 인증 키는 읽지 않고 결과를 임시 경로에 저장한다.
+    monkeypatch.delenv(ai_image.KEY_NAME, raising=False)
+    monkeypatch.setattr(ai_image, "SAVE_DIR", tmp_path / "ai_drawings")
+    monkeypatch.setattr(
+        generator, "generate", partial(generator.generate, framesDir=framesDir, debugDir=debugDir)
+    )
+
+    with closing(db.connect(dbPath)) as connection:
+        assert image_jobs.generateNext(connection) == article.id
+        generated = connection.execute(
+            "SELECT status, frame_dir FROM articles WHERE id = ?", (article.id,)
+        ).fetchone()
+    assert generated is not None and generated["status"] == "ready"
+    meta = FrameMeta(id=article.id, category=article.category, frame_dir=generated["frame_dir"])
+    (recordPath,) = debugDir.glob("*/result.json")
+    assert json.loads(recordPath.read_text(encoding="utf-8"))["source"] == "default"
+
+    with serve(api.app) as server, runFeed(server.url, desktopDir) as (window, scheduler):
+        scheduler.start()
+        waitFor(window.overlayWindow.isVisible)
+        openCard(window, article, hoverOverlay)
+        assert [record.status for record in server.records if record.path == "/next"] == [200]
+        assert sorted(
+            (record.method, record.path, record.status) for record in frameResponses(server)
+        ) == [("GET", meta.framesUrl() + name, 200) for name in meta.frameNames()]
+        generatedFolder = framesDir / meta.frame_dir.removeprefix(FRAMES_PREFIX)
+        cachedFrames = sorted((desktopDir / "frames").rglob("frame_*.png"))
+        assert [path.name for path in cachedFrames] == meta.frameNames()
+        for cachedFrame in cachedFrames:
+            assert cachedFrame.read_bytes() == (generatedFolder / cachedFrame.name).read_bytes()
+
+        eventClient = scheduler.findChild(EventClient)
+        assert eventClient is not None
+        window.dismissOverlay()
+        assert window.overlayWindow.isHidden()
+        waitFor(lambda: not eventClient._events)
+        assert [record for record in server.records if record.path == "/events"] == [
+            ResponseRecord("POST", "/events", 204, EventIn(id=article.id, event="shown"))
+        ]
+
+    with closing(db.connect(dbPath)) as connection:
+        (view,) = connection.execute(
+            "SELECT id, shown_count, last_shown_at, opened_at FROM article_views"
+        ).fetchall()
+    assert view["id"] == article.id and view["shown_count"] == 1
+    assert view["last_shown_at"] is not None and view["opened_at"] is None
