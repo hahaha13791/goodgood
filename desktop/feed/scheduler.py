@@ -106,7 +106,7 @@ class NewsScheduler(QObject):
         self._timer.stop()
         self._remainingMs = 0
         if self._phase is _Phase.PRESENTING:
-            self._window.hideOverlay(isShown=False)
+            self._window.hideOverlay()
         self._cancelRequests()
         self._events.cancel()
         self._syncRequestAvailability()

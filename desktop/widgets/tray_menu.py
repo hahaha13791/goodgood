@@ -99,7 +99,7 @@ class SystemTray(QObject):
         settingsAction.triggered.connect(self.settingsRequested)
         menu.addSeparator()
         showAction = menu.addAction("오버레이 표시", window.showOverlay)
-        hideAction = menu.addAction("오버레이 숨기기", window.hideOverlay)
+        hideAction = menu.addAction("오버레이 숨기기", window.dismissOverlay)
         menu.addSeparator()
         requestNowAction = menu.addAction(_REQUEST_NOW_LABEL)
         if scheduler is not None:

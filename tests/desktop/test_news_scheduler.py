@@ -563,7 +563,7 @@ def test_saving_rules_uses_last_external_app_while_settings_has_focus(
     assert window.overlayWindow.isHidden() and window.canHideOverlay()
     assert not run.events.events
 
-    window.hideOverlay()
+    window.dismissOverlay()
     run.saveSettings(original)
     assert window.overlayWindow.isHidden() and not window.canHideOverlay()
     assert run.news.requests == 1
@@ -571,24 +571,34 @@ def test_saving_rules_uses_last_external_app_while_settings_has_focus(
 
 
 @pytest.mark.parametrize("isFullscreen", (False, True), ids=("visible", "auto-hidden"))
-@pytest.mark.parametrize("action", ("hideOverlay", "toggleOverlay"), ids=("tray", "hotkey"))
-def test_manual_hiding_reports_shown_and_restarts_wait(
-    runningSchedule: RunningSchedule, isFullscreen: bool, action: str
+def test_hotkey_dismissal_reports_shown_and_restarts_wait(
+    runningSchedule: RunningSchedule, isFullscreen: bool
 ) -> None:
-    """직접 닫은 기사를 한 번 기록하고 자동 복구를 취소한다."""
+    """단축키로 닫은 기사를 한 번 기록하고 자동 복구를 취소한다."""
     run = runningSchedule
     run.showArticle()
     if isFullscreen:
         run.window.setFullscreen(True)
         assert run.window.overlayWindow.isHidden() and not run.events.events
 
-    getattr(run.window, action)()
+    run.window.toggleOverlay()
     run.window.setFullscreen(False)
     assert run.window.overlayWindow.isHidden() and run.news.requests == 1
     assert run.events.events == [EventIn(id=run.article.id, event="shown")]
     assert run.window._presentation._timeline.state() == QAbstractAnimation.State.Stopped
     run.elapseInterval()
     assert run.news.requests == 2
+
+
+def test_programmatic_hide_does_not_report_shown(runningSchedule: RunningSchedule) -> None:
+    """내부 정리 함수로 오버레이를 닫아도 기사 노출을 기록하지 않는다."""
+    run = runningSchedule
+    run.showArticle()
+
+    run.window.hideOverlay()
+
+    assert run.window.overlayWindow.isHidden() and not run.events.events
+    assert run.schedule._timer.isActive()
 
 
 @pytest.mark.parametrize("isDisabling", (False, True), ids=("shutdown", "display-off"))
@@ -648,7 +658,7 @@ def test_successful_open_reports_shown_and_opened_once_per_display(
     assert run.events.events == [shown, opened]
     button.click()
     if isDismissed:
-        window.hideOverlay()
+        window.dismissOverlay()
     else:
         window.setFullscreen(True)
         window.setFullscreen(False)
@@ -658,7 +668,7 @@ def test_successful_open_reports_shown_and_opened_once_per_display(
 
     run.elapseInterval()
     run.showArticle()
-    window.hideOverlay()
+    window.dismissOverlay()
     assert run.events.events == [shown, opened, shown]
 
 

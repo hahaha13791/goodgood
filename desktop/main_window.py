@@ -153,10 +153,14 @@ class MainWindow(QMainWindow):
             self._presentation.start()
             self._overlayWindow.show()
 
+    def hideOverlay(self) -> None:
+        """시스템 정리 시 오버레이를 닫고 노출로 기록하지 않는다."""
+        self._endOverlay(isShown=False)
+
     @Slot()
-    def hideOverlay(self, *, isShown: bool = True) -> None:
-        """오버레이를 닫고 사용자 요청이면 표시한 기사를 봤음으로 처리한다."""
-        self._endOverlay(isShown=isShown)
+    def dismissOverlay(self) -> None:
+        """사용자가 직접 닫으면 표시했던 기사를 노출로 기록한다."""
+        self._endOverlay(isShown=True)
 
     @Slot()
     def _finishNewsDisplay(self) -> None:
@@ -221,7 +225,7 @@ class MainWindow(QMainWindow):
     def toggleOverlay(self) -> None:
         """오버레이를 전환하거나 자동 숨김 중 복구를 취소한다."""
         if self.canHideOverlay():
-            self.hideOverlay()
+            self.dismissOverlay()
         else:
             self.showOverlay()
 
@@ -317,7 +321,7 @@ class MainWindow(QMainWindow):
         previousSettings = self._appSettings
         self._appSettings = settings
         if previousSettings.display_enabled and not settings.display_enabled:
-            self._endOverlay(isShown=False)
+            self.hideOverlay()
         if previousSettings.show_over_other_windows != settings.show_over_other_windows:
             self._setShowOverOtherWindows(settings.show_over_other_windows)
         self._syncOverlayRestrictions()
@@ -353,7 +357,7 @@ class MainWindow(QMainWindow):
     def _closeOverlay(self) -> None:
         """종료 시 표시 예약과 오버레이 리소스를 정리한다."""
         if self._scheduledArticle is not None:
-            self._endOverlay(isShown=False)
+            self.hideOverlay()
         self._hasPendingInitialOverlay = False
         self._dnd.cancelOverlayRestoration()
         self._presentation.stop()
