@@ -1,5 +1,9 @@
 # 뉴스 시각화
 
+## A·B·C 통합 테스트
+
+[Windows 통합 테스트 체크리스트](docs/abc-integration-verification.md)를 따라 API 키를 준비하고 실제 기사, 이미지, 데스크톱 이벤트를 확인합니다.
+
 ## A 파트 Windows 개발환경
 
 Windows용 Python 3.12와 Python Launcher(`py`)가 필요합니다. 저장소 루트의 PowerShell에서 실행합니다.
