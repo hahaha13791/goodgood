@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QCloseEvent, QHideEvent, QImage, QPainter, QPaintEvent, QShowEvent
 from PySide6.QtWidgets import QWidget
 
@@ -26,6 +26,7 @@ class OverlayWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._image = QImage()
+        self._frameSizeLimit: QSize | None = None
         self._closed = False
 
     def closeIfNeeded(self) -> None:
@@ -68,11 +69,26 @@ class OverlayWindow(QWidget):
         """디코딩된 프레임을 같은 오버레이에 그린다."""
         hasPreviousFrame = self.hasFrame()
         self._image = image
-        if self.size() != image.size():
-            self.resize(image.size())
+        self._resizeToFrame()
         self.update()
         if hasPreviousFrame != self.hasFrame():
             self.frameAvailabilityChanged.emit()
+
+    def setFrameSizeLimit(self, sizeLimit: QSize | None) -> None:
+        """재생 중인 프레임이 작업 영역보다 크면 비율을 유지해 줄인다."""
+        if self._frameSizeLimit == sizeLimit:
+            return
+        self._frameSizeLimit = sizeLimit
+        if self.hasFrame():
+            self._resizeToFrame()
+
+    def _resizeToFrame(self) -> None:
+        size = self._image.size()
+        sizeLimit = self._frameSizeLimit
+        if sizeLimit is not None and size.boundedTo(sizeLimit) != size:
+            size = size.scaled(sizeLimit, Qt.AspectRatioMode.KeepAspectRatio)
+        if self.size() != size:
+            self.resize(size)
 
     def hasFrame(self) -> bool:
         """표시할 이미지가 준비되어 있는지 반환한다."""
@@ -94,4 +110,4 @@ class OverlayWindow(QWidget):
         with QPainter(self) as painter:
             # 투명한 픽셀도 새 이미지 값으로 덮어써 이전 이미지가 비치지 않게 한다.
             painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
-            painter.drawImage(0, 0, self._image)
+            painter.drawImage(self.rect(), self._image)

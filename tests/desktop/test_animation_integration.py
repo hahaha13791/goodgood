@@ -8,7 +8,7 @@ from PySide6.QtGui import QImage
 from PySide6.QtTest import QSignalSpy, QTest
 
 from desktop.animations.flipbook import FlipbookPlayer
-from desktop.animations.motion import bottomEdgePosition
+from desktop.animations.motion import roamingPosition
 from desktop.animations.presentation import DISPLAY_DURATION_MS, FADE_IN_MS
 from desktop.main_window import MainWindow
 from shared.schemas import FRAME_COUNT
@@ -18,8 +18,8 @@ MOCK_FRAMES = (
 )
 
 
-def test_mock_animation_enters_moves_and_hides_one_overlay(mainWindow: MainWindow) -> None:
-    """목업 재생, 작업 영역 이동과 20초 후 퇴장을 기존 창 하나에서 확인한다."""
+def test_mock_animation_enters_roams_and_hides_one_overlay(mainWindow: MainWindow) -> None:
+    """목업 재생, 가로·세로 이동과 20초 후 퇴장을 기존 창 하나에서 확인한다."""
     overlay = mainWindow.overlayWindow
     assert mainWindow.updateNewsFrames(MOCK_FRAMES)
     player = mainWindow.findChild(FlipbookPlayer)
@@ -39,14 +39,24 @@ def test_mock_animation_enters_moves_and_hides_one_overlay(mainWindow: MainWindo
     workArea = overlay.screen().availableGeometry()
     timeline.setCurrentTime(FADE_IN_MS // 2)
     assert 0.0 < overlay.windowOpacity() < 1.0
-    timeline.setCurrentTime(DISPLAY_DURATION_MS - 1)
+
+    timeline.setCurrentTime(DISPLAY_DURATION_MS // 4)
+    topPosition = overlay.pos()
     assert overlay.windowOpacity() == 1.0
-    assert overlay.pos() == bottomEdgePosition(
-        workArea, overlay.size(), (DISPLAY_DURATION_MS - 1) / DISPLAY_DURATION_MS
-    )
+    assert workArea.contains(overlay.geometry())
+    timeline.setCurrentTime(DISPLAY_DURATION_MS // 2)
+    assert overlay.pos().x() > topPosition.x()
+    assert workArea.contains(overlay.geometry())
+    timeline.setCurrentTime(3 * DISPLAY_DURATION_MS // 4)
+    assert overlay.pos().y() > topPosition.y()
+    assert workArea.contains(overlay.geometry())
+
+    timeline.setCurrentTime(DISPLAY_DURATION_MS)
+    endPosition = overlay.pos()
+    assert overlay.windowOpacity() == 1.0
     timeline.setCurrentTime(DISPLAY_DURATION_MS + 100)
     assert 0.0 < overlay.windowOpacity() < 1.0
-    assert overlay.pos() == bottomEdgePosition(workArea, overlay.size(), 1.0)
+    assert overlay.pos() == endPosition == roamingPosition(workArea, overlay.size(), 1.0)
     timeline.setCurrentTime(timeline.duration())
     assert not overlay.isVisible() and not player.isPlaying()
     assert timeline.state() == QAbstractAnimation.State.Stopped
@@ -55,7 +65,7 @@ def test_mock_animation_enters_moves_and_hides_one_overlay(mainWindow: MainWindo
     mainWindow.showOverlay()
     assert mainWindow.overlayWindow is overlay
     assert timeline.currentTime() == 0
-    assert overlay.pos() == bottomEdgePosition(workArea, overlay.size(), 0.0)
+    assert overlay.pos() == roamingPosition(workArea, overlay.size(), 0.0)
 
 
 def test_bad_frame_update_keeps_playing_and_static_image_replaces_it(

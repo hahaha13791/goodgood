@@ -12,6 +12,7 @@ from PySide6.QtCore import (
     QEvent,
     QObject,
     QRect,
+    QSize,
     QVariantAnimation,
     Signal,
 )
@@ -146,6 +147,31 @@ def test_settings_switch_moves_overlay_and_hover_card_without_restarting(
         assert timeline.currentTime() == 7000
     finally:
         window.close()
+
+
+def test_animation_fits_small_work_area_and_restores_original_size(
+    mainWindow: MainWindow, displays: list[_TestScreen]
+) -> None:
+    """발견한 작업 영역에 맞게 정사각 프레임을 줄이고 원래 크기로 복구한다."""
+    screen = displays[0]
+    originalArea = screen.availableGeometry()
+    _showMockArticle(mainWindow)
+    overlay = mainWindow.overlayWindow
+    timeline = mainWindow.findChild(QVariantAnimation)
+    assert timeline is not None
+    originalSize = overlay.size()
+
+    smallArea = QRect(-400, 80, 480, 200)
+    screen.setWorkArea(smallArea)
+    assert overlay.size() == QSize(200, 200)
+    for elapsed in (5000, 10000, 15000):
+        timeline.setCurrentTime(elapsed)
+        assert smallArea.contains(overlay.geometry())
+
+    screen.setWorkArea(originalArea)
+    assert timeline.currentTime() == 15000
+    assert overlay.size() == originalSize
+    assert originalArea.contains(overlay.geometry())
 
 
 @pytest.mark.parametrize("restriction", ("hover", "fullscreen", "app_rule"))
