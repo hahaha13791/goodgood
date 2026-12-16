@@ -47,6 +47,7 @@ python -m shared.mock.mock_server
 | `missing_frame` · `corrupt_frame` · `wrong_size_frame` · `no_alpha_frame` · `empty_frame` | frame_03.png만 404 / PNG 아님 / 128px / 투명 없음 / 0바이트 |
 | `all_frames_missing` | 프레임 6장 모두 404 |
 | `health_degraded` / `health_uncollected` | ok=false / 시각 null |
+| `health_scheduler_stopped` | ok=true, scheduler_running=false (서버는 켜졌지만 수집이 멈춤) |
 | `events_error` | POST /events 500 |
 | invalid·schema_gap의 NextItem·Health 이름 (예: `next_title_missing`, `time_utc`, `url_javascript`, `health_ok_yes`) | 그 값을 그대로 응답 |
 
