@@ -69,7 +69,10 @@ def exportDemo(connection: sqlite3.Connection, demoDir: Path = DEMO_DIR) -> int:
 
     rows = [row for row, _ in articles]
     (demoDir / "articles.json").write_text(
-        json.dumps(rows, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        json.dumps(rows, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+        # Windows 기본은 CRLF라, 다시 내보낼 때마다 pre-commit이 줄바꿈을 고치며 커밋을 멈춘다.
+        newline="\n",
     )
     return len(rows)
 

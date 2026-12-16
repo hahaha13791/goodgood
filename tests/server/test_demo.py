@@ -127,3 +127,9 @@ def test_load_ignores_unknown_columns(exported, tmp_path):
     rows[0]["bad column; DROP TABLE articles"] = 1
     path.write_text(json.dumps(rows), encoding="utf-8")
     assert demo.loadDemo(tmp_path / "demo.db", exported) == 3
+
+
+def test_export_writes_lf_newlines(connection, tmp_path):
+    demoDir = tmp_path / "demo"
+    demo.exportDemo(connection, demoDir)
+    assert b"\r\n" not in (demoDir / "articles.json").read_bytes()
