@@ -82,15 +82,17 @@ $env:PYTHONUNBUFFERED = '1'
 ~~~powershell
 Set-Location "$env:USERPROFILE\goodgood-test"
 $baseUrl = 'http://127.0.0.1:8000'
-Invoke-RestMethod "$baseUrl/health"
-(Invoke-RestMethod "$baseUrl/feed").items |
-    Select-Object id, title, frames_url | Format-Table -Wrap
-$nextResponse = Invoke-WebRequest -UseBasicParsing "$baseUrl/next"
-$nextResponse.StatusCode
-if ($nextResponse.StatusCode -eq 200) {
-    $nextItem = $nextResponse.Content | ConvertFrom-Json
-    $nextItem | Select-Object id, title, frames_url
+# 응답에 charset이 없어 PowerShell 5.1이 한글을 깨뜨리므로 UTF-8로 직접 읽습니다. 204는 $null입니다.
+function Get-ApiJson($path) {
+    $response = Invoke-WebRequest -UseBasicParsing "$baseUrl$path"
+    if ($response.StatusCode -eq 204) { return $null }
+    [System.Text.Encoding]::UTF8.GetString($response.RawContentStream.ToArray()) | ConvertFrom-Json
 }
+Get-ApiJson '/health'
+(Get-ApiJson '/feed').items |
+    Select-Object id, title, frames_url | Format-Table -Wrap
+$nextItem = Get-ApiJson '/next'
+if ($nextItem) { $nextItem | Select-Object id, title, frames_url } else { '/next 204: no eligible article' }
 ~~~
 
 - [ ] `/health`의 `ok`가 `True`이고 이번 실행의 `last_collected_at`이 표시됩니다.
@@ -179,7 +181,7 @@ Set-Location "$env:USERPROFILE\goodgood-test"
 터미널 2에서 앱이 다음에 받을 기사 ID와 제목을 조회합니다. 조회만 하면 표시 기록은 생기지 않습니다. 아래 블록으로 기사 ID별 원본 로그와 A 앱이 사용하는 전체화면 판정을 0.5초마다 확인합니다. 창 제목과 무관하게 판단합니다.
 
 ~~~powershell
-$first = Invoke-RestMethod "$baseUrl/next"
+$first = Get-ApiJson '/next'
 if (-not $first.id) { throw 'No eligible article.' }
 $first | Select-Object id, title
 $logPath = (Resolve-Path -LiteralPath 'generated\server\integration.log').Path
@@ -198,7 +200,7 @@ from time import sleep
 from desktop.system.do_not_disturb import isForegroundFullscreen
 
 path = Path(sys.argv[1])
-event = re.compile(r"\uc774\ubca4\ud2b8 (shown|opened) " + re.escape(sys.argv[2]) + r"\s*$")
+event = re.compile(r"\uc774\ubca4\ud2b8 (shown|opened) " + re.escape(sys.argv[2]) + r"\s*$", re.M)
 previous = None
 while True:
     before = isForegroundFullscreen()
@@ -239,7 +241,7 @@ Remove-Job $sample
 터미널 2에서 다음 기사 ID와 제목을 미리 확인합니다. 첫 기사와 다른 ID이고, 시작 전 그 ID의 이벤트가 없는지 확인합니다.
 
 ~~~powershell
-$second = Invoke-RestMethod "$baseUrl/next"
+$second = Get-ApiJson '/next'
 if (-not $second.id -or $second.id -eq $first.id) { throw 'A different eligible article is needed.' }
 $second | Select-Object id, title
 $secondPattern = "이벤트 (shown|opened) $($second.id)\s*$"
