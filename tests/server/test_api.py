@@ -223,3 +223,12 @@ def test_shown_after_opened_only_is_counted(filled, dbPath):
     filled.post("/events", json={"id": FIRST_ID, "event": "opened"})
     filled.post("/events", json={"id": FIRST_ID, "event": "shown"})
     assert viewRow(dbPath, FIRST_ID)["shown_count"] == 1
+
+
+def test_demo_mode_loads_bundle_without_scheduler(monkeypatch):
+    loaded = []
+    monkeypatch.setattr(api, "DEMO_MODE", True)
+    monkeypatch.setattr(api.demo, "loadDemo", lambda: loaded.append(True) or 0)
+    monkeypatch.setattr(api.scheduler, "startJobs", lambda: pytest.fail("데모에서 스케줄러가 켜짐"))
+    with TestClient(api.app):
+        assert loaded == [True]

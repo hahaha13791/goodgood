@@ -1,10 +1,11 @@
-"""오프라인 데모 묶음 내보내기.
+"""오프라인 데모 묶음 내보내기와 불러오기.
 
 발표장 네트워크가 불안정해도 시연할 수 있게, 지금 DB에서 그림까지 끝난 기사를 demo_data/로 내보낸다.
 - demo_data/articles.json : articles 행 (DB 파일은 .gitignore의 *.db라 커밋되지 않아 JSON으로 둔다)
 - demo_data/frames/       : 각 기사의 frame_dir 아래 프레임 6장 (generated/frames/와 같은 모양)
 
-실행: python -m server.demo export
+내보내기: python -m server.demo export
+데모 실행(PowerShell): $env:DEMO = "1"; python -m server.api
 """
 
 import argparse
@@ -12,10 +13,12 @@ import json
 import logging
 import shutil
 import sqlite3
+from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 
 from server import db
-from server.config import DEMO_ARTICLE_LIMIT, DEMO_DIR
+from server.config import DB_PATH, DEMO_ARTICLE_LIMIT, DEMO_DIR
 from server.selector import toFrameMeta
 from server.services.image_jobs import hasFrames
 from shared.config import FRAMES_DIR
@@ -68,6 +71,33 @@ def exportDemo(connection: sqlite3.Connection, demoDir: Path = DEMO_DIR) -> int:
     (demoDir / "articles.json").write_text(
         json.dumps(rows, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
+    return len(rows)
+
+
+def loadDemo(dbPath: Path = DB_PATH, demoDir: Path = DEMO_DIR, now: datetime | None = None) -> int:
+    """demoDir 묶음으로 dbPath를 새로 만들고 프레임을 FRAMES_DIR에 복사한다. 넣은 기사 수를 돌려준다."""
+    now = now or datetime.now(db.KST)
+    # 지난 데모에서 보여 준 횟수·열어 본 기록이 남으면 같은 기사가 안 나온다. 매번 새 파일로 시작한다.
+    for suffix in ("", "-wal", "-shm"):
+        Path(f"{dbPath}{suffix}").unlink(missing_ok=True)
+    rows = json.loads((demoDir / "articles.json").read_text(encoding="utf-8"))
+    # 주의: /next는 24시간(FRESH_HOURS) 안에 모은 기사만 내보낸다. 며칠 전 묶음도 나오게 켠 시각으로 맞춘다.
+    collectedAt = db.toDbTime(now)
+    with closing(db.connect(dbPath)) as connection:
+        # 표에 없는 칸은 버린다. 칸 이름을 SQL에 넣으므로 파일 내용을 그대로 믿지 않는다.
+        columns = {info["name"] for info in connection.execute("PRAGMA table_info(articles)")}
+        with connection:
+            for row in rows:
+                values = {k: v for k, v in row.items() if k in columns}
+                values["collected_at"] = collectedAt
+                connection.execute(
+                    f"INSERT INTO articles ({', '.join(values)})"
+                    f" VALUES ({', '.join('?' * len(values))})",
+                    list(values.values()),
+                )
+    # 경로는 shared.config 그대로 두고 프레임을 그 아래로 복사한다. 프레임 폴더는 고치지 않는 약속이라
+    # 같은 이름이 이미 있어도 내용이 같다.
+    shutil.copytree(demoDir / "frames", FRAMES_DIR, dirs_exist_ok=True)
     return len(rows)
 
 

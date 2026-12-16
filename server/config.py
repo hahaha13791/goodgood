@@ -3,12 +3,19 @@
 파트끼리 같이 쓰는 값(프레임 폴더, 서버 주소)은 shared.config에 있다.
 """
 
+import os
+
 from shared.config import ROOT
 
-# DB는 다른 파트가 읽지 않는 B 전용이라 shared가 아니라 여기서 정한다. generated/는 git 제외.
-DB_PATH = ROOT / "generated" / "server" / "news.db"
+# 오프라인 데모(DEMO=1): 수집·분석·C 호출 없이 demo_data/ 묶음의 기사만 내보낸다.
+# 주의: 이 파일을 import할 때 읽으므로 .env가 아니라 서버를 켜는 셸에서 정한다.
+DEMO_MODE = os.getenv("DEMO") == "1"
 
-# 오프라인 데모 묶음(DEMO=1). 발표 PC에서도 같은 기사가 나오게 git에 올린다(B 전용).
+# DB는 다른 파트가 읽지 않는 B 전용이라 shared가 아니라 여기서 정한다. generated/는 git 제외.
+# 데모 DB는 켤 때마다 새로 만들어서, 평소 수집한 DB를 덮지 않게 파일을 나눈다.
+DB_PATH = ROOT / "generated" / "server" / ("demo.db" if DEMO_MODE else "news.db")
+
+# 오프라인 데모 묶음. 발표 PC에서도 같은 기사가 나오게 git에 올린다(B 전용).
 DEMO_DIR = ROOT / "demo_data"
 # 내보낼 기사 수. 시연 몇 분 동안 돌아가기에 넉넉하고, 저장소가 커지지 않을 만큼만 둔다.
 DEMO_ARTICLE_LIMIT = 20

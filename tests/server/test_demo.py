@@ -1,10 +1,13 @@
 """server.demo: 데모 묶음 내보내기 테스트."""
 
 import json
+from contextlib import closing
+from datetime import datetime
 
 import pytest
 
 from server import db, demo
+from server.selector import pickNext
 from server.services import image_jobs
 from shared.mock import MOCK_DIR
 
@@ -81,3 +84,46 @@ def test_export_stops_at_limit(connection, tmp_path, monkeypatch):
     demoDir = tmp_path / "demo"
     assert demo.exportDemo(connection, demoDir) == 1
     assert [p.name for p in (demoDir / "frames").iterdir()] == ["06a87cd6e52b2d42"]
+
+
+@pytest.fixture
+def exported(connection, tmp_path, monkeypatch):
+    """묶음을 내보내고, 불러올 때 프레임이 들어갈 빈 폴더를 FRAMES_DIR로 둔다."""
+    demoDir = tmp_path / "demo"
+    demo.exportDemo(connection, demoDir)
+    framesDir = tmp_path / "frames"
+    monkeypatch.setattr(demo, "FRAMES_DIR", framesDir)
+    monkeypatch.setattr(image_jobs, "FRAMES_DIR", framesDir)
+    return demoDir
+
+
+def test_load_makes_articles_fresh_and_playable(exported, tmp_path):
+    now = datetime(2026, 12, 20, 14, 0, tzinfo=db.KST)
+    dbPath = tmp_path / "demo.db"
+    assert demo.loadDemo(dbPath, exported, now) == 3
+    with closing(db.connect(dbPath)) as loaded:
+        collected = {row[0] for row in loaded.execute("SELECT collected_at FROM articles")}
+        assert collected == {db.toDbTime(now)}
+        # 내보낸 날짜와 상관없이 24시간 제한에 걸리지 않고 프레임도 찾는다
+        assert pickNext(loaded, now).id == f"{0:016x}"
+
+
+def test_load_starts_from_clean_db(exported, tmp_path):
+    dbPath = tmp_path / "demo.db"
+    demo.loadDemo(dbPath, exported)
+    with closing(db.connect(dbPath)) as loaded, loaded:
+        loaded.execute(
+            "INSERT INTO article_views (id, opened_at) VALUES (?, ?)", (f"{0:016x}", COLLECTED)
+        )
+    demo.loadDemo(dbPath, exported)
+    with closing(db.connect(dbPath)) as loaded:
+        assert loaded.execute("SELECT COUNT(*) FROM article_views").fetchone()[0] == 0
+        assert loaded.execute("SELECT COUNT(*) FROM articles").fetchone()[0] == 3
+
+
+def test_load_ignores_unknown_columns(exported, tmp_path):
+    path = exported / "articles.json"
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    rows[0]["bad column; DROP TABLE articles"] = 1
+    path.write_text(json.dumps(rows), encoding="utf-8")
+    assert demo.loadDemo(tmp_path / "demo.db", exported) == 3
