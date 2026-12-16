@@ -1,0 +1,89 @@
+"""오프라인 데모 묶음 내보내기.
+
+발표장 네트워크가 불안정해도 시연할 수 있게, 지금 DB에서 그림까지 끝난 기사를 demo_data/로 내보낸다.
+- demo_data/articles.json : articles 행 (DB 파일은 .gitignore의 *.db라 커밋되지 않아 JSON으로 둔다)
+- demo_data/frames/       : 각 기사의 frame_dir 아래 프레임 6장 (generated/frames/와 같은 모양)
+
+실행: python -m server.demo export
+"""
+
+import argparse
+import json
+import logging
+import shutil
+import sqlite3
+from pathlib import Path
+
+from server import db
+from server.config import DEMO_ARTICLE_LIMIT, DEMO_DIR
+from server.selector import toFrameMeta
+from server.services.image_jobs import hasFrames
+from shared.config import FRAMES_DIR
+from shared.schemas.frames import FRAMES_PREFIX
+
+logger = logging.getLogger(__name__)
+
+# /next와 같은 순서로 고른다. 시연에서 먼저 나올 기사부터 담기 위해서다.
+READY_SQL = """
+SELECT * FROM articles
+WHERE status = 'ready'
+ORDER BY importance DESC, collected_at DESC
+"""
+
+
+def exportDemo(connection: sqlite3.Connection, demoDir: Path = DEMO_DIR) -> int:
+    """ready이고 프레임이 온전한 기사를 demoDir로 내보낸다. 내보낸 기사 수를 돌려준다."""
+    articles = []
+    for row in connection.execute(READY_SQL):
+        if len(articles) >= DEMO_ARTICLE_LIMIT:
+            break
+        try:
+            meta = toFrameMeta(row)
+        except ValueError:
+            logger.warning("%s 값이 잘못되어 건너뜀", row["id"], exc_info=True)
+            continue
+        # 앱이 못 띄우는 기사를 담으면 데모에서 /next가 건너뛰기만 한다.
+        if not hasFrames(meta):
+            logger.warning("%s 프레임이 없거나 깨져 건너뜀: %s", row["id"], row["frame_dir"])
+            continue
+        articles.append((dict(row), meta))
+
+    demoDir.mkdir(parents=True, exist_ok=True)
+    framesOut = demoDir / "frames"
+    # 지난번에 내보낸 프레임이 남으면 쓰지 않는 그림이 저장소에 쌓인다.
+    if framesOut.exists():
+        shutil.rmtree(framesOut)
+    for _, meta in articles:
+        subPath = meta.frame_dir.removeprefix(FRAMES_PREFIX)
+        target = framesOut / subPath
+        # 주의: library/... 폴더는 여러 기사가 같이 쓴다. 한 번만 복사한다.
+        if target.exists():
+            continue
+        target.mkdir(parents=True)
+        # 폴더의 다른 파일(meta.json, 디버그 그림)은 서버·앱이 쓰지 않아서 프레임만 담는다.
+        for name in meta.frameNames():
+            shutil.copy2(FRAMES_DIR / subPath / name, target / name)
+
+    rows = [row for row, _ in articles]
+    (demoDir / "articles.json").write_text(
+        json.dumps(rows, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    return len(rows)
+
+
+def main() -> None:
+    """명령줄에서 데모 묶음을 내보낸다."""
+    parser = argparse.ArgumentParser(description="오프라인 데모 묶음")
+    parser.add_argument("command", choices=["export"], help="export: 지금 DB를 demo_data/로 내보냄")
+    parser.parse_args()
+    logging.basicConfig(level=logging.INFO)
+    connection = db.connect()
+    try:
+        count = exportDemo(connection)
+    finally:
+        connection.close()
+    logger.info("데모 묶음 %d건을 %s에 내보냄", count, DEMO_DIR)
+
+
+if __name__ == "__main__":
+    main()
