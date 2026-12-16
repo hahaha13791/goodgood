@@ -109,10 +109,13 @@ def postEvent(event: EventIn, connection: Connection) -> Response:
 
 @app.get("/health", response_model=Health)
 def getHealth(connection: Connection) -> Health:
-    """DB에 연결되면 ok. 마지막 수집 시각은 성공한 수집 기록에서 가져온다."""
-    # TODO(#134): 스케줄러가 도는지(scheduler.isRunning)를 scheduler_running 칸으로 내보낸다.
+    """DB에 연결되면 ok. 마지막 수집 시각은 성공한 수집 기록에서 가져온다.
+
+    ok는 서버가 응답한다는 뜻이라 늘 true이고, 수집이 멈췄는지는 scheduler_running으로 따로 알린다.
+    그래야 앱이 "서버 꺼짐"과 "서버는 켜졌지만 수집이 멈춤"을 나눠 보여 줄 수 있다.
+    """
     row = connection.execute("SELECT MAX(finished_at) FROM collect_runs WHERE ok = 1").fetchone()
-    return Health(ok=True, last_collected_at=row[0])
+    return Health(ok=True, last_collected_at=row[0], scheduler_running=scheduler.isRunning())
 
 
 @app.get("/feed")

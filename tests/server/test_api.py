@@ -167,6 +167,14 @@ def test_health_shows_last_successful_collect(client, dbPath):
     assert health.last_collected_at == finished
 
 
+@pytest.mark.parametrize("running", [True, False])
+def test_health_shows_scheduler_state(client, monkeypatch, running):
+    monkeypatch.setattr(api.scheduler, "isRunning", lambda: running)
+    health = Health.model_validate(client.get("/health").json())
+    assert health.ok is True
+    assert health.scheduler_running is running
+
+
 def test_frames_serves_png(filled):
     item = NextItem.model_validate(filled.get("/next").json())
     meta = FrameMeta(id=item.id, category=item.category, frame_dir=f"generated/frames/{item.id}")
