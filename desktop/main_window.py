@@ -196,10 +196,12 @@ class MainWindow(QMainWindow):
 
     @Slot(object)
     def setForegroundState(self, state: ForegroundState) -> None:
-        """전면 앱과 전체화면 상태를 적용한다."""
+        """전면 앱, 전체화면과 자리 비움 상태를 적용한다."""
         if state.isOwnWindow:
-            # 설정에 포커스가 와도 직전 앱에 적용한 자동 숨김은 유지한다.
-            return
+            # 앱 자체 창이 앞에 있어도 세션의 자리 비움은 계속 반영한다.
+            if state.isInputIdle == self._foregroundState.isInputIdle:
+                return
+            state = replace(self._foregroundState, isInputIdle=state.isInputIdle)
         self._foregroundState = state
         self._syncOverlayRestrictions()
 
@@ -211,6 +213,7 @@ class MainWindow(QMainWindow):
             isFullscreen=state.isFullscreen,
             isAppBlocked=isAppBlocked,
             isOverlayVisible=self._overlayWindow.isVisible(),
+            isInputIdle=state.isInputIdle,
         )
         if self._dnd.canShowOverlay() and self._hasPendingInitialOverlay:
             self._hasPendingInitialOverlay = False
