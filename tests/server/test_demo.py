@@ -159,3 +159,12 @@ def test_export_with_no_articles_keeps_old_bundle(connection, tmp_path):
     assert (demoDir / "articles.json").read_bytes() == before
     assert (demoDir / "frames" / "06a87cd6e52b2d42" / "frame_00.png").is_file()
     assert not (demoDir / ".new").exists()
+
+
+def test_load_records_collect_time_for_health(exported, tmp_path):
+    now = datetime(2026, 12, 20, 14, 0, tzinfo=db.KST)
+    dbPath = tmp_path / "demo.db"
+    demo.loadDemo(dbPath, exported, now)
+    with closing(db.connect(dbPath)) as loaded:
+        row = loaded.execute("SELECT MAX(finished_at) FROM collect_runs WHERE ok = 1").fetchone()
+    assert row[0] == db.toDbTime(now)

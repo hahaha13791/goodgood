@@ -116,6 +116,12 @@ def loadDemo(dbPath: Path = DB_PATH, demoDir: Path = DEMO_DIR, now: datetime | N
                     f" VALUES ({', '.join('?' * len(values))})",
                     list(values.values()),
                 )
+            # /health의 마지막 수집 시각이 비면 앱이 "수집 기록 없음"으로 보여서, 켠 시각을 수집 기록으로 남긴다.
+            connection.execute(
+                "INSERT INTO collect_runs (started_at, finished_at, ok, fetched, inserted)"
+                " VALUES (?, ?, 1, ?, ?)",
+                (collectedAt, collectedAt, len(rows), len(rows)),
+            )
     # 데모 전용 폴더라 통째로 바꿔도 일반 프레임은 건드리지 않는다. 지난 묶음의 그림도 남기지 않는다.
     if demoFrames.exists():
         shutil.rmtree(demoFrames)
