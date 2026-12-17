@@ -35,7 +35,10 @@ ORDER BY importance DESC, collected_at DESC
 
 
 def exportDemo(connection: sqlite3.Connection, demoDir: Path = DEMO_DIR) -> int:
-    """ready이고 프레임이 온전한 기사를 demoDir로 내보낸다. 내보낸 기사 수를 돌려준다."""
+    """ready이고 프레임이 온전한 기사를 demoDir로 내보낸다. 내보낸 기사 수를 돌려준다.
+
+    내보낼 기사가 없으면 기존 묶음을 그대로 두고 ValueError를 낸다.
+    """
     articles = []
     for row in connection.execute(READY_SQL):
         if len(articles) >= DEMO_ARTICLE_LIMIT:
@@ -51,11 +54,15 @@ def exportDemo(connection: sqlite3.Connection, demoDir: Path = DEMO_DIR) -> int:
             continue
         articles.append((dict(row), meta))
 
-    demoDir.mkdir(parents=True, exist_ok=True)
-    framesOut = demoDir / "frames"
-    # 지난번에 내보낸 프레임이 남으면 쓰지 않는 그림이 저장소에 쌓인다.
-    if framesOut.exists():
-        shutil.rmtree(framesOut)
+    # 주의: 빈 묶음으로 덮으면 다음 데모 시작이 실패한다. 기존 묶음을 건드리기 전에 멈춘다.
+    if not articles:
+        raise ValueError("내보낼 기사가 없음 (ready이고 프레임이 온전한 기사 0건)")
+
+    # 새 묶음을 옆 폴더에 다 만든 뒤 바꾼다. 중간에 실패해도 기존 묶음이 남는다.
+    staging = demoDir / ".new"
+    if staging.exists():
+        shutil.rmtree(staging)
+    framesOut = staging / "frames"
     for _, meta in articles:
         subPath = meta.frame_dir.removeprefix(FRAMES_PREFIX)
         target = framesOut / subPath
@@ -68,12 +75,18 @@ def exportDemo(connection: sqlite3.Connection, demoDir: Path = DEMO_DIR) -> int:
             shutil.copy2(FRAMES_DIR / subPath / name, target / name)
 
     rows = [row for row, _ in articles]
-    (demoDir / "articles.json").write_text(
+    (staging / "articles.json").write_text(
         json.dumps(rows, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
         # Windows 기본은 CRLF라, 다시 내보낼 때마다 pre-commit이 줄바꿈을 고치며 커밋을 멈춘다.
         newline="\n",
     )
+    # 지난번 프레임이 남으면 쓰지 않는 그림이 저장소에 쌓인다. 통째로 바꾼다.
+    if (demoDir / "frames").exists():
+        shutil.rmtree(demoDir / "frames")
+    framesOut.rename(demoDir / "frames")
+    (staging / "articles.json").replace(demoDir / "articles.json")
+    staging.rmdir()
     return len(rows)
 
 
@@ -119,6 +132,8 @@ def main() -> None:
     connection = db.connect()
     try:
         count = exportDemo(connection)
+    except ValueError as error:
+        raise SystemExit(f"데모 묶음을 바꾸지 않음: {error}") from error
     finally:
         connection.close()
     logger.info("데모 묶음 %d건을 %s에 내보냄", count, DEMO_DIR)

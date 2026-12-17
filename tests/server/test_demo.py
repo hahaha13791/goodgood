@@ -146,3 +146,16 @@ def test_load_keeps_normal_frames_and_points_to_demo_folder(exported, tmp_path):
     with closing(db.connect(dbPath)) as loaded:
         frameDir = loaded.execute("SELECT frame_dir FROM articles ORDER BY id").fetchone()[0]
     assert frameDir == "generated/frames/demo/06a87cd6e52b2d42"
+
+
+def test_export_with_no_articles_keeps_old_bundle(connection, tmp_path):
+    demoDir = tmp_path / "demo"
+    demo.exportDemo(connection, demoDir)
+    before = (demoDir / "articles.json").read_bytes()
+    with connection:
+        connection.execute("UPDATE articles SET status = 'hidden'")
+    with pytest.raises(ValueError):
+        demo.exportDemo(connection, demoDir)
+    assert (demoDir / "articles.json").read_bytes() == before
+    assert (demoDir / "frames" / "06a87cd6e52b2d42" / "frame_00.png").is_file()
+    assert not (demoDir / ".new").exists()
