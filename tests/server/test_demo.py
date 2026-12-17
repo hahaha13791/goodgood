@@ -133,3 +133,16 @@ def test_export_writes_lf_newlines(connection, tmp_path):
     demoDir = tmp_path / "demo"
     demo.exportDemo(connection, demoDir)
     assert b"\r\n" not in (demoDir / "articles.json").read_bytes()
+
+
+def test_load_keeps_normal_frames_and_points_to_demo_folder(exported, tmp_path):
+    normal = tmp_path / "frames" / "06a87cd6e52b2d42" / "frame_00.png"
+    normal.parent.mkdir(parents=True)
+    normal.write_bytes(b"normal")
+    dbPath = tmp_path / "demo.db"
+    demo.loadDemo(dbPath, exported)
+    assert normal.read_bytes() == b"normal"
+    assert (tmp_path / "frames" / "demo" / "06a87cd6e52b2d42" / "frame_00.png").is_file()
+    with closing(db.connect(dbPath)) as loaded:
+        frameDir = loaded.execute("SELECT frame_dir FROM articles ORDER BY id").fetchone()[0]
+    assert frameDir == "generated/frames/demo/06a87cd6e52b2d42"

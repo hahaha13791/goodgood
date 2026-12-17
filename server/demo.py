@@ -18,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 
 from server import db
-from server.config import DB_PATH, DEMO_ARTICLE_LIMIT, DEMO_DIR
+from server.config import DB_PATH, DEMO_ARTICLE_LIMIT, DEMO_DIR, DEMO_FRAMES_SUBDIR
 from server.selector import toFrameMeta
 from server.services.image_jobs import hasFrames
 from shared.config import FRAMES_DIR
@@ -78,7 +78,7 @@ def exportDemo(connection: sqlite3.Connection, demoDir: Path = DEMO_DIR) -> int:
 
 
 def loadDemo(dbPath: Path = DB_PATH, demoDir: Path = DEMO_DIR, now: datetime | None = None) -> int:
-    """demoDir 묶음으로 dbPath를 새로 만들고 프레임을 FRAMES_DIR에 복사한다. 넣은 기사 수를 돌려준다."""
+    """demoDir 묶음으로 dbPath를 새로 만들고 프레임을 FRAMES_DIR/demo에 복사한다. 넣은 기사 수를 돌려준다."""
     now = now or datetime.now(db.KST)
     # 지난 데모에서 보여 준 횟수·열어 본 기록이 남으면 같은 기사가 안 나온다. 매번 새 파일로 시작한다.
     for suffix in ("", "-wal", "-shm"):
@@ -86,6 +86,7 @@ def loadDemo(dbPath: Path = DB_PATH, demoDir: Path = DEMO_DIR, now: datetime | N
     rows = json.loads((demoDir / "articles.json").read_text(encoding="utf-8"))
     # 주의: /next는 24시간(FRESH_HOURS) 안에 모은 기사만 내보낸다. 며칠 전 묶음도 나오게 켠 시각으로 맞춘다.
     collectedAt = db.toDbTime(now)
+    demoFrames = FRAMES_DIR / DEMO_FRAMES_SUBDIR
     with closing(db.connect(dbPath)) as connection:
         # 표에 없는 칸은 버린다. 칸 이름을 SQL에 넣으므로 파일 내용을 그대로 믿지 않는다.
         columns = {info["name"] for info in connection.execute("PRAGMA table_info(articles)")}
@@ -93,14 +94,19 @@ def loadDemo(dbPath: Path = DB_PATH, demoDir: Path = DEMO_DIR, now: datetime | N
             for row in rows:
                 values = {k: v for k, v in row.items() if k in columns}
                 values["collected_at"] = collectedAt
+                # 일반 기사와 같은 frame_dir이면 A 캐시(프레임 URL 기준)도 섞인다. 데모 폴더를 가리키게 바꾼다.
+                if values.get("frame_dir"):
+                    subPath = values["frame_dir"].removeprefix(FRAMES_PREFIX)
+                    values["frame_dir"] = f"{FRAMES_PREFIX}{DEMO_FRAMES_SUBDIR}/{subPath}"
                 connection.execute(
                     f"INSERT INTO articles ({', '.join(values)})"
                     f" VALUES ({', '.join('?' * len(values))})",
                     list(values.values()),
                 )
-    # 경로는 shared.config 그대로 두고 프레임을 그 아래로 복사한다. 프레임 폴더는 고치지 않는 약속이라
-    # 같은 이름이 이미 있어도 내용이 같다.
-    shutil.copytree(demoDir / "frames", FRAMES_DIR, dirs_exist_ok=True)
+    # 데모 전용 폴더라 통째로 바꿔도 일반 프레임은 건드리지 않는다. 지난 묶음의 그림도 남기지 않는다.
+    if demoFrames.exists():
+        shutil.rmtree(demoFrames)
+    shutil.copytree(demoDir / "frames", demoFrames)
     return len(rows)
 
 

@@ -17,6 +17,8 @@ DB_PATH = ROOT / "generated" / "server" / ("demo.db" if DEMO_MODE else "news.db"
 
 # 오프라인 데모 묶음. 발표 PC에서도 같은 기사가 나오게 git에 올린다(B 전용).
 DEMO_DIR = ROOT / "demo_data"
+# 데모 프레임을 둘 generated/frames/ 아래 폴더. 일반 기사와 같은 경로에 덮어쓰지 않으려고 나눈다.
+DEMO_FRAMES_SUBDIR = "demo"
 # 내보낼 기사 수. 시연 몇 분 동안 돌아가기에 넉넉하고, 저장소가 커지지 않을 만큼만 둔다.
 DEMO_ARTICLE_LIMIT = 20
 
