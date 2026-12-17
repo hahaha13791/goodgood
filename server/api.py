@@ -22,8 +22,8 @@ from urllib.parse import urlsplit
 from fastapi import Depends, FastAPI, HTTPException, Response
 from fastapi.responses import FileResponse
 
-from server import db, scheduler
-from server.config import SHOWN_COOLDOWN_MIN
+from server import db, demo, scheduler
+from server.config import DEMO_MODE, SHOWN_COOLDOWN_MIN
 from server.selector import pickNext, toNextItem
 from shared.config import FRAMES_DIR, SERVER_URL
 from shared.schemas import EventIn, Health, NextItem
@@ -33,10 +33,14 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """서버가 켜지면 주기 작업을 시작하고, 꺼지면 멈춘다."""
-    # 주의: 새 DB에서 바로 도는 수집과 첫 요청이 동시에 표를 만들면 충돌한다. 먼저 한 번 만들어 둔다.
-    db.connect().close()
-    scheduler.startJobs()
+    """서버가 켜지면 주기 작업을 시작하고, 꺼지면 멈춘다. 데모 모드면 묶음만 불러온다."""
+    if DEMO_MODE:
+        # 수집·분석·C 호출이 돌면 오프라인에서 오류 로그만 쌓이고 묶음에 없는 기사가 섞인다.
+        logger.info("데모 모드: 기사 %d건", demo.loadDemo())
+    else:
+        # 주의: 새 DB에서 바로 도는 수집과 첫 요청이 동시에 표를 만들면 충돌한다. 먼저 한 번 만들어 둔다.
+        db.connect().close()
+        scheduler.startJobs()
     try:
         yield
     finally:
