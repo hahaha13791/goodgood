@@ -133,6 +133,27 @@ def test_idle_changes_even_when_foreground_cannot_be_read(
     ]
 
 
+def test_disabled_idle_detection_keeps_foreground_checks(
+    monitorWithDetector: tuple[FullscreenMonitor, Mock], idleDetector: Mock
+) -> None:
+    """설정이 꺼져 있으면 입력 조회 없이도 전면 창을 확인한다."""
+    monitor, detector = monitorWithDetector
+    monitor.setIdleDetectionEnabled(False)
+    detector.return_value = ForegroundState(isFullscreen=True)
+    idleDetector.return_value = True
+    states: list[ForegroundState] = []
+    monitor.foregroundChanged.connect(states.append)
+    monitor.start()
+
+    idleDetector.assert_not_called()
+    assert states == [ForegroundState(isFullscreen=True)]
+
+    monitor.setIdleDetectionEnabled(True)
+
+    idleDetector.assert_called_once_with()
+    assert states[-1] == ForegroundState(isFullscreen=True, isInputIdle=True)
+
+
 def test_main_polls_on_the_gui_thread_and_stops_on_app_quit(
     qtApp: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:

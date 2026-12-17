@@ -27,6 +27,7 @@ class AppSettings:
     unlisted_app_action: str = "show"
     app_display_rules: tuple[tuple[str, str], ...] = ()
     overlay_screen_id: str = ""
+    idle_detection_enabled: bool = True
 
 
 DEFAULT_SETTINGS = AppSettings()

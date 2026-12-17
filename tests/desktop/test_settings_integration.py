@@ -3,6 +3,7 @@
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from PySide6.QtCore import QPoint, Qt
@@ -15,6 +16,8 @@ from desktop.main_window import MainWindow
 from desktop.overlay_window import OverlayWindow
 from desktop.settings.settings_dialog import SettingsDialog
 from desktop.settings.settings_store import DEFAULT_SETTINGS, loadSettings, saveSettings
+from desktop.system import do_not_disturb
+from desktop.system.do_not_disturb import ForegroundState, FullscreenMonitor
 from shared.mock import MOCK_DIR
 
 
@@ -45,6 +48,49 @@ def _saveDialog(dialog: SettingsDialog) -> None:
     QTest.mouseClick(
         actions.button(QDialogButtonBox.StandardButton.Save), Qt.MouseButton.LeftButton
     )
+
+
+@pytest.mark.parametrize("isFullscreen", (False, True), ids=("idle", "idle-and-fullscreen"))
+def test_idle_switch_updates_detection_and_restores_when_allowed(
+    qtApp: QApplication,
+    settingsWindow: MainWindow,
+    overlayImagePath: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    isFullscreen: bool,
+) -> None:
+    """실제 저장 버튼으로 입력 감지를 끄고 켜되 다른 표시 제한은 유지한다."""
+    window = settingsWindow
+    assert window.updateNewsImage(overlayImagePath)
+    window.showOverlay()
+    foreground = Mock(return_value=ForegroundState(isFullscreen=isFullscreen))
+    idle = Mock(return_value=True)
+    monkeypatch.setattr(do_not_disturb, "_readForegroundState", foreground)
+    monkeypatch.setattr(do_not_disturb, "isInputIdle", idle)
+    monitor = FullscreenMonitor(qtApp)
+    monitor.foregroundChanged.connect(window.setForegroundState)
+    window.idleDetectionEnabledChanged.connect(monitor.setIdleDetectionEnabled)
+
+    try:
+        monitor.start()
+        assert window.overlayWindow.isHidden() and not window.canRequestNews()
+        dialog = _openSettings(window)
+        dialog.findChild(QCheckBox, "idleDetectionEnabled").setChecked(False)
+        _saveDialog(dialog)
+
+        idle.assert_called_once_with()
+        assert not loadSettings(tmp_path / "config.json").idle_detection_enabled
+        assert window.overlayWindow.isVisible() is not isFullscreen
+        assert window.canRequestNews() is not isFullscreen
+
+        reopened = _openSettings(window)
+        reopened.findChild(QCheckBox, "idleDetectionEnabled").setChecked(True)
+        _saveDialog(reopened)
+
+        assert idle.call_count == 2
+        assert window.overlayWindow.isHidden() and not window.canRequestNews()
+    finally:
+        monitor.stop()
 
 
 def test_settings_save_updates_running_window_and_survives_restart(

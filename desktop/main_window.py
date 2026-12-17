@@ -35,6 +35,7 @@ class MainWindow(QMainWindow):
     """뉴스 시각화 앱의 메인 창."""
 
     overlayControlsChanged = Signal()
+    idleDetectionEnabledChanged = Signal(bool)
     newsDisplayEnded = Signal(object, bool)
     newsArticleOpened = Signal(object)
     # 실제로 표시한 기사의 로컬 기록을 저장했을 때 알린다.
@@ -213,7 +214,7 @@ class MainWindow(QMainWindow):
             isFullscreen=state.isFullscreen,
             isAppBlocked=isAppBlocked,
             isOverlayVisible=self._overlayWindow.isVisible(),
-            isInputIdle=state.isInputIdle,
+            isInputIdle=self._appSettings.idle_detection_enabled and state.isInputIdle,
         )
         if self._dnd.canShowOverlay() and self._hasPendingInitialOverlay:
             self._hasPendingInitialOverlay = False
@@ -335,6 +336,8 @@ class MainWindow(QMainWindow):
         if previousSettings.show_over_other_windows != settings.show_over_other_windows:
             self._setShowOverOtherWindows(settings.show_over_other_windows)
         self._presentation.setScreenId(settings.overlay_screen_id)
+        if previousSettings.idle_detection_enabled != settings.idle_detection_enabled:
+            self.idleDetectionEnabledChanged.emit(settings.idle_detection_enabled)
         self._syncOverlayRestrictions()
         dialog.accept()
 

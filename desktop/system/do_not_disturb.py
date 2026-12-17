@@ -420,6 +420,7 @@ class FullscreenMonitor(QObject):
         """타이머를 준비하고 앱 종료 시 중지하도록 연결한다."""
         super().__init__()
         self._foregroundState = ForegroundState()
+        self._isIdleDetectionEnabled = True
         self._timer = QTimer(self)
         self._timer.setInterval(_POLL_INTERVAL_MS)
         self._timer.timeout.connect(self._checkForeground)
@@ -428,6 +429,14 @@ class FullscreenMonitor(QObject):
     def isFullscreen(self) -> bool:
         """마지막으로 확인한 전체화면 상태를 반환한다."""
         return self._foregroundState.isFullscreen
+
+    @Slot(bool)
+    def setIdleDetectionEnabled(self, isEnabled: bool) -> None:
+        """감지 설정을 바꾸고 이미 실행 중이면 현재 상태를 바로 갱신한다."""
+        if isEnabled == self._isIdleDetectionEnabled:
+            return
+        self._isIdleDetectionEnabled = isEnabled
+        self._checkForeground()
 
     @Slot()
     def start(self) -> None:
@@ -450,7 +459,7 @@ class FullscreenMonitor(QObject):
         previous = self._foregroundState
         # 포커스 전환 중 잠깐 빈 상태를 적용하면 차단 중인 이미지가 깜빡일 수 있다.
         current = _readForegroundState() or previous
-        isIdle = isInputIdle()
+        isIdle = isInputIdle() if self._isIdleDetectionEnabled else False
         if isIdle is None:
             isIdle = previous.isInputIdle
         current = replace(current, isInputIdle=isIdle)
