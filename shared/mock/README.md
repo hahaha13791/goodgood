@@ -15,7 +15,7 @@
 | `frames/{id}/` | A (재생), B (API 시험) | C가 만들 결과의 예시 11세트: `frame_00.png`~`frame_05.png` + `meta.json` | `FrameMeta` (`shared/schemas/frames.py`) |
 | `next_items.json` | A | 서버 `GET /next`가 돌려줄 항목 11건 | `NextItem` (`shared/schemas/feed.py`) |
 | `events.json` | A (보내기), B (기록 시험) | `POST /events` 본문 예시: 보여줌(`shown`), 열어봄(`opened`) | `EventIn` (`shared/schemas/feed.py`) |
-| `health.json` | A | `GET /health` 응답 예시 | `Health` (`shared/schemas/feed.py`) |
+| `health.json` | A | `GET /health` 응답 예시. `scheduler_running`은 수집 스케줄러가 도는지 | `Health` (`shared/schemas/feed.py`) |
 | `mock_server.py` | A | 위 파일로 응답하는 가짜 서버 | `python -m shared.mock.mock_server` |
 
 ## 파트 사이에 오가는 것 요약

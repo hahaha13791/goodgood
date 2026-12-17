@@ -165,6 +165,9 @@ def test_bad_health_payloads_served(client, name):
 def test_health_faults(client):
     assert client.get("/health?case=health_degraded").json()["ok"] is False
     assert client.get("/health?case=health_uncollected").json()["last_collected_at"] is None
+    stopped = client.get("/health?case=health_scheduler_stopped").json()
+    assert stopped["ok"] is True and stopped["scheduler_running"] is False
+    assert client.get("/health").json()["scheduler_running"] is True
 
 
 @pytest.mark.parametrize("mode", sorted(FRAME_FAULTS))

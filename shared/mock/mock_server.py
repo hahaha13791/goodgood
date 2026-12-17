@@ -81,6 +81,7 @@ FAULT_FRAME = "frame_03.png"
 HEALTH_FAULTS = {
     "health_degraded": "/health ok=false",
     "health_uncollected": "/health 수집 전 (시각 null)",
+    "health_scheduler_stopped": "/health 서버는 켜졌지만 수집이 멈춤 (scheduler_running=false)",
 }
 EVENT_FAULTS = {"events_error": "POST /events가 500"}
 
@@ -191,8 +192,11 @@ def getHealth(case: str | None = None) -> Health | Response:
     if mode == "health_degraded":
         return Health(ok=False, last_collected_at=None)
     if mode == "health_uncollected":
-        return Health(ok=True, last_collected_at=None)
-    return Health(ok=True, last_collected_at=datetime.now(KST).isoformat(timespec="seconds"))
+        return Health(ok=True, last_collected_at=None, scheduler_running=True)
+    now = datetime.now(KST).isoformat(timespec="seconds")
+    if mode == "health_scheduler_stopped":
+        return Health(ok=True, last_collected_at=now, scheduler_running=False)
+    return Health(ok=True, last_collected_at=now, scheduler_running=True)
 
 
 @app.get("/feed")

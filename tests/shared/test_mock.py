@@ -98,4 +98,9 @@ def test_next_items_point_to_frames():
 def test_events_and_health_examples():
     events = [EventIn.model_validate(row) for row in loadJson("events.json")]
     assert {event.event for event in events} == {"shown", "opened"}
-    Health.model_validate(loadJson("health.json"))
+    assert Health.model_validate(loadJson("health.json")).scheduler_running is True
+
+
+def test_health_without_scheduler_field_still_valid():
+    # 칸을 더하기 전 응답도 통과하고, 모르면 멈춘 것으로 본다.
+    assert Health.model_validate({"ok": True}).scheduler_running is False

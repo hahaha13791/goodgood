@@ -40,7 +40,12 @@ class EventIn(BaseModel):
 class Health(BaseModel):
     """GET /health 응답."""
 
-    ok: bool
+    ok: bool = Field(description="서버가 응답한다. 수집이 멈춰도 true")
     last_collected_at: str | None = Field(
         default=None, description="ISO 8601, +09:00. 예: 2026-11-24T19:20:00+09:00"
+    )
+    # 기본값 false: 이 칸이 없는 예전 응답도 검사를 통과하고, 모르면 멈춘 것으로 본다.
+    scheduler_running: bool = Field(
+        default=False,
+        description="수집·분석·C 호출 스케줄러가 도는지. ok=true인데 false면 서버는 켜졌지만 수집이 멈춤",
     )
