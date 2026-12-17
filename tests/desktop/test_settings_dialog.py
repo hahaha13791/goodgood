@@ -43,6 +43,7 @@ def settingsDialog(qtApp: QApplication) -> Iterator[SettingsDialog]:
             display_enabled=False,
             display_interval_minutes=15,
             show_over_other_windows=False,
+            idle_detection_enabled=False,
         ),
     ],
 )
@@ -53,12 +54,17 @@ def test_dialog_displays_current_settings(qtApp: QApplication, appSettings: AppS
     interval = dialog.findChild(QComboBox, "displayInterval")
     showOverOtherWindows = dialog.findChild(QCheckBox, "showOverOtherWindows")
     screenChoice = dialog.findChild(QComboBox, "overlayScreen")
+    idleDetection = dialog.findChild(QCheckBox, "idleDetectionEnabled")
     assert displayEnabled is not None and interval is not None and showOverOtherWindows is not None
     assert displayEnabled.isChecked() == appSettings.display_enabled
     assert [interval.itemData(index) for index in range(interval.count())] == [15, 30, 60]
     assert interval.currentData() == appSettings.display_interval_minutes
     assert showOverOtherWindows.isChecked() == appSettings.show_over_other_windows
     assert screenChoice.currentData() == appSettings.overlay_screen_id
+    assert (
+        idleDetection is not None
+        and idleDetection.isChecked() == appSettings.idle_detection_enabled
+    )
 
 
 def test_screen_choices_keep_unsaved_selection_when_disconnected(
@@ -123,18 +129,23 @@ def test_save_requests_changed_values_and_preserves_hotkey(settingsDialog: Setti
     displayEnabled = settingsDialog.findChild(QCheckBox, "displayEnabled")
     interval = settingsDialog.findChild(QComboBox, "displayInterval")
     showOverOtherWindows = settingsDialog.findChild(QCheckBox, "showOverOtherWindows")
+    idleDetection = settingsDialog.findChild(QCheckBox, "idleDetectionEnabled")
     buttons = settingsDialog.findChild(QDialogButtonBox)
     assert displayEnabled is not None and interval is not None
     assert showOverOtherWindows is not None and buttons is not None
+    assert idleDetection is not None
     requested = QSignalSpy(settingsDialog.settingsRequested)
     displayEnabled.click()
     interval.setCurrentIndex(interval.findData(60))
     showOverOtherWindows.click()
+    idleDetection.click()
     QTest.mouseClick(
         buttons.button(QDialogButtonBox.StandardButton.Save), Qt.MouseButton.LeftButton
     )
     assert requested.count() == 1
-    assert requested.at(0)[0] == AppSettings(False, 60, False, "Ctrl+Alt+M")
+    assert requested.at(0)[0] == AppSettings(
+        False, 60, False, "Ctrl+Alt+M", idle_detection_enabled=False
+    )
     assert settingsDialog.isVisible()
 
 
@@ -144,10 +155,13 @@ def test_dismissing_dialog_does_not_request_save(
 ) -> None:
     """입력 도중 취소, Esc 또는 창 닫기를 실행하면 저장을 요청하지 않는다."""
     displayEnabled = settingsDialog.findChild(QCheckBox, "displayEnabled")
+    idleDetection = settingsDialog.findChild(QCheckBox, "idleDetectionEnabled")
     buttons = settingsDialog.findChild(QDialogButtonBox)
     assert displayEnabled is not None and buttons is not None
+    assert idleDetection is not None
     requested = QSignalSpy(settingsDialog.settingsRequested)
     displayEnabled.click()
+    idleDetection.click()
 
     if closeMethod == "cancel":
         QTest.mouseClick(
@@ -178,18 +192,24 @@ def test_save_error_is_visible_without_discarding_input(settingsDialog: Settings
     assert interval.currentData() == 15
 
 
+@pytest.mark.parametrize(
+    ("objectName", "label"),
+    (("displayEnabled", "뉴스 표시"), ("idleDetectionEnabled", "자리 비움 감지")),
+)
 def test_keyboard_toggle_displays_state_with_stable_accessible_name(
     settingsDialog: SettingsDialog,
+    objectName: str,
+    label: str,
 ) -> None:
     """스페이스로 상태를 바꾸면 글자도 바뀌고 입력 이름은 유지된다."""
-    toggle = settingsDialog.findChild(QCheckBox, "displayEnabled")
+    toggle = settingsDialog.findChild(QCheckBox, objectName)
     assert toggle.text() == "켜짐"
 
     QTest.keyClick(toggle, Qt.Key.Key_Space)
 
     assert not toggle.isChecked()
     assert toggle.text() == "꺼짐"
-    assert toggle.accessibleName() == "뉴스 표시"
+    assert toggle.accessibleName() == label
 
 
 def test_short_dialog_scrolls_to_keyboard_focus_and_keeps_footer_visible(
@@ -212,6 +232,7 @@ def test_short_dialog_scrolls_to_keyboard_focus_and_keeps_footer_visible(
             "displayInterval",
             "showOverOtherWindows",
             "overlayScreen",
+            "idleDetectionEnabled",
             "unlistedAppAction",
             "ruleApps",
             "refreshRuleApps",

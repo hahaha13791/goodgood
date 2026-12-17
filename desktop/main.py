@@ -55,6 +55,8 @@ def main() -> int:
     hotkey.register()
     fullscreenMonitor = FullscreenMonitor(app)
     fullscreenMonitor.foregroundChanged.connect(window.setForegroundState)
+    fullscreenMonitor.setIdleDetectionEnabled(settings.idle_detection_enabled)
+    window.idleDetectionEnabledChanged.connect(fullscreenMonitor.setIdleDetectionEnabled)
     # 메인 창이 포커스를 받기 전에 사용 중인 앱을 한 번 확인한다.
     fullscreenMonitor.start()
     window.show()

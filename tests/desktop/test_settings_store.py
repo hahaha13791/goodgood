@@ -29,6 +29,7 @@ EXPECTED_DEFAULTS = {
     "unlisted_app_action": "show",
     "app_display_rules": (),
     "overlay_screen_id": "",
+    "idle_detection_enabled": True,
 }
 CUSTOM_SETTINGS = AppSettings(
     display_enabled=False,
@@ -38,6 +39,7 @@ CUSTOM_SETTINGS = AppSettings(
     unlisted_app_action="hide",
     app_display_rules=((r"c:\tools\editor.exe", "show"), (r"d:\tools\player.exe", "hide")),
     overlay_screen_id="stored-screen-id",
+    idle_detection_enabled=False,
 )
 CUSTOM_CONFIG = asdict(CUSTOM_SETTINGS) | {
     "app_display_rules": [list(rule) for rule in CUSTOM_SETTINGS.app_display_rules]
@@ -58,6 +60,7 @@ INVALID_FIELD_VALUES = (
     pytest.param("app_display_rules", {}, id="object-app-rules"),
     pytest.param("overlay_screen_id", None, id="screen-id-null"),
     pytest.param("overlay_screen_id", " \t", id="screen-id-whitespace"),
+    pytest.param("idle_detection_enabled", "false", id="idle-detection-string"),
 )
 
 
@@ -139,6 +142,15 @@ def test_load_previous_settings_uses_automatic_screen(configPath: Path) -> None:
     configPath.write_text(json.dumps(values), encoding="utf-8")
 
     assert loadSettings(configPath) == replace(CUSTOM_SETTINGS, overlay_screen_id="")
+
+
+def test_load_previous_settings_enables_idle_detection(configPath: Path) -> None:
+    """자리 비움 감지 값이 없는 이전 설정에서는 감지를 기본으로 켠다."""
+    values = CUSTOM_CONFIG.copy()
+    del values["idle_detection_enabled"]
+    configPath.write_text(json.dumps(values), encoding="utf-8")
+
+    assert loadSettings(configPath) == replace(CUSTOM_SETTINGS, idle_detection_enabled=True)
 
 
 def test_load_ignores_unknown_keys(configPath: Path) -> None:

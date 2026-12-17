@@ -1,4 +1,4 @@
-"""Windows 전면 프로그램과 전체화면 감지, 오버레이 방해 금지를 관리한다."""
+"""Windows 전면 프로그램, 전체화면과 자리 비움에 따른 방해 금지를 관리한다."""
 
 from __future__ import annotations
 
@@ -22,10 +22,12 @@ from ctypes.wintypes import (
     UINT,
     WORD,
 )
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 
 from PySide6.QtCore import QCoreApplication, QObject, QTimer, Signal, Slot
+
+from desktop.system.idle import isInputIdle
 
 _LOGGER = logging.getLogger(__name__)
 _IS_WINDOWS = sys.platform == "win32"
@@ -48,11 +50,12 @@ _WINDOWS_QUERY_ERRORS = (AttributeError, OSError, ctypes.ArgumentError)
 
 @dataclass(frozen=True)
 class ForegroundState:
-    """한 활성 창에서 얻은 전체화면 상태와 실행 파일 식별 정보."""
+    """전면 창의 정보와 Windows 세션의 자리 비움 상태."""
 
     isFullscreen: bool = False
     executablePath: str | None = None
     isOwnWindow: bool = False
+    isInputIdle: bool = False
 
 
 @dataclass(frozen=True)
@@ -408,7 +411,7 @@ def isForegroundFullscreen() -> bool:
 
 
 class FullscreenMonitor(QObject):
-    """GUI 스레드에서 전면 프로그램과 전체화면 상태 변화를 알린다."""
+    """GUI 스레드에서 전면 프로그램, 전체화면, 자리 비움 상태를 확인한다."""
 
     fullscreenChanged = Signal(bool)
     foregroundChanged = Signal(object)
@@ -417,6 +420,7 @@ class FullscreenMonitor(QObject):
         """타이머를 준비하고 앱 종료 시 중지하도록 연결한다."""
         super().__init__()
         self._foregroundState = ForegroundState()
+        self._isIdleDetectionEnabled = True
         self._timer = QTimer(self)
         self._timer.setInterval(_POLL_INTERVAL_MS)
         self._timer.timeout.connect(self._checkForeground)
@@ -425,6 +429,14 @@ class FullscreenMonitor(QObject):
     def isFullscreen(self) -> bool:
         """마지막으로 확인한 전체화면 상태를 반환한다."""
         return self._foregroundState.isFullscreen
+
+    @Slot(bool)
+    def setIdleDetectionEnabled(self, isEnabled: bool) -> None:
+        """감지 설정을 바꾸고 이미 실행 중이면 현재 상태를 바로 갱신한다."""
+        if isEnabled == self._isIdleDetectionEnabled:
+            return
+        self._isIdleDetectionEnabled = isEnabled
+        self._checkForeground()
 
     @Slot()
     def start(self) -> None:
@@ -445,9 +457,13 @@ class FullscreenMonitor(QObject):
         if not self._timer.isActive():
             return
         previous = self._foregroundState
-        current = _readForegroundState()
         # 포커스 전환 중 잠깐 빈 상태를 적용하면 차단 중인 이미지가 깜빡일 수 있다.
-        if current is None or current == previous:
+        current = _readForegroundState() or previous
+        isIdle = isInputIdle() if self._isIdleDetectionEnabled else False
+        if isIdle is None:
+            isIdle = previous.isInputIdle
+        current = replace(current, isInputIdle=isIdle)
+        if current == previous:
             return
         self._foregroundState = current
         self.foregroundChanged.emit(current)
@@ -462,6 +478,7 @@ class DoNotDisturbState:
         """자동 숨김, 뉴스 갱신 일시정지, 자동 복구 대기 상태를 초기화한다."""
         self._isFullscreen = False
         self._isAppBlocked = False
+        self._isInputIdle = False
         self._isNewsDisplayPaused = False
         self._hasPendingRestore = False
 
@@ -471,7 +488,7 @@ class DoNotDisturbState:
 
     def canShowOverlay(self) -> bool:
         """사용자가 명시적으로 오버레이를 표시할 수 있는지 반환한다."""
-        return not (self._isFullscreen or self._isAppBlocked)
+        return not (self._isFullscreen or self._isAppBlocked or self._isInputIdle)
 
     def isNewsDisplayPaused(self) -> bool:
         """사용자가 새 뉴스 이미지 갱신을 일시정지했는지 반환한다."""
@@ -495,15 +512,22 @@ class DoNotDisturbState:
             isFullscreen=isFullscreen,
             isAppBlocked=self._isAppBlocked,
             isOverlayVisible=isOverlayVisible,
+            isInputIdle=self._isInputIdle,
         )
 
     def setRestrictions(
-        self, *, isFullscreen: bool, isAppBlocked: bool, isOverlayVisible: bool
+        self,
+        *,
+        isFullscreen: bool,
+        isAppBlocked: bool,
+        isOverlayVisible: bool,
+        isInputIdle: bool = False,
     ) -> bool | None:
-        """두 제한을 한 번에 반영하고 표시를 변경해야 할 때만 새 상태를 반환한다."""
+        """자동 숨김 조건을 함께 반영하고 표시 변경이 있을 때만 새 상태를 반환한다."""
         isPreviouslyAllowed = self.canShowOverlay()
         self._isFullscreen = isFullscreen
         self._isAppBlocked = isAppBlocked
+        self._isInputIdle = isInputIdle
         isAllowed = self.canShowOverlay()
         if isPreviouslyAllowed == isAllowed:
             return None

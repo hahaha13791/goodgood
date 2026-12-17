@@ -13,6 +13,14 @@ from desktop.system.do_not_disturb import ForegroundState, FullscreenMonitor
 from desktop.system.hotkeys import HotkeyManager
 
 
+@pytest.fixture(autouse=True)
+def idleDetector(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    """테스트를 실행하는 Windows 세션의 실제 입력 상태를 사용하지 않는다."""
+    detector = Mock(return_value=False)
+    monkeypatch.setattr(do_not_disturb, "isInputIdle", detector)
+    return detector
+
+
 @pytest.fixture
 def monitorWithDetector(
     qtApp: QApplication, monkeypatch: pytest.MonkeyPatch
@@ -99,6 +107,51 @@ def test_stop_prevents_further_checks_and_can_restart(
     assert detector.call_count == 2
     assert monitor.isFullscreen() is False
     assert states == [True, False]
+
+
+def test_idle_changes_even_when_foreground_cannot_be_read(
+    monitorWithDetector: tuple[FullscreenMonitor, Mock], idleDetector: Mock
+) -> None:
+    """전면 창 전환이나 자리 비움 조회 실패로 이전 제한을 잃지 않는다."""
+    monitor, detector = monitorWithDetector
+    fullscreen = ForegroundState(isFullscreen=True)
+    detector.side_effect = [fullscreen, None, None, ForegroundState(isOwnWindow=True)]
+    idleDetector.side_effect = [False, True, None, False]
+    states: list[ForegroundState] = []
+    monitor.foregroundChanged.connect(states.append)
+    timer = monitor.findChild(QTimer)
+    assert timer is not None
+
+    monitor.start()
+    for _ in range(3):
+        timer.timeout.emit()
+
+    assert states == [
+        fullscreen,
+        ForegroundState(isFullscreen=True, isInputIdle=True),
+        ForegroundState(isOwnWindow=True),
+    ]
+
+
+def test_disabled_idle_detection_keeps_foreground_checks(
+    monitorWithDetector: tuple[FullscreenMonitor, Mock], idleDetector: Mock
+) -> None:
+    """설정이 꺼져 있으면 입력 조회 없이도 전면 창을 확인한다."""
+    monitor, detector = monitorWithDetector
+    monitor.setIdleDetectionEnabled(False)
+    detector.return_value = ForegroundState(isFullscreen=True)
+    idleDetector.return_value = True
+    states: list[ForegroundState] = []
+    monitor.foregroundChanged.connect(states.append)
+    monitor.start()
+
+    idleDetector.assert_not_called()
+    assert states == [ForegroundState(isFullscreen=True)]
+
+    monitor.setIdleDetectionEnabled(True)
+
+    idleDetector.assert_called_once_with()
+    assert states[-1] == ForegroundState(isFullscreen=True, isInputIdle=True)
 
 
 def test_main_polls_on_the_gui_thread_and_stops_on_app_quit(

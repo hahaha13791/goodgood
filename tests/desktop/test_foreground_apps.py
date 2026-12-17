@@ -38,6 +38,7 @@ def windowsApi(monkeypatch: pytest.MonkeyPatch) -> Mock:
     api.getExecutablePath.return_value = _BROWSER_PATH
     api.physicalCoordinates.side_effect = nullcontext
     monkeypatch.setattr(do_not_disturb, "_getWindowsApi", lambda: api)
+    monkeypatch.setattr(do_not_disturb, "isInputIdle", lambda: False)
     return api
 
 

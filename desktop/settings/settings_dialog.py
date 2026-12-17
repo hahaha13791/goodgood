@@ -103,6 +103,10 @@ class SettingsDialog(QDialog):
         self._overlayScreen = QComboBox(displayGroup)
         self._overlayScreen.setObjectName("overlayScreen")
         self._overlayScreen.setAccessibleName("표시 화면")
+        self._idleDetectionEnabled = _SettingsToggle(
+            "자리 비움 감지", appSettings.idle_detection_enabled, displayGroup
+        )
+        self._idleDetectionEnabled.setObjectName("idleDetectionEnabled")
         self._refreshScreenChoices()
         app.screenAdded.connect(self._scheduleScreenRefresh)
         app.screenRemoved.connect(self._scheduleScreenRefresh)
@@ -117,6 +121,10 @@ class SettingsDialog(QDialog):
         )
         displayLayout.setAlignment(self._showOverOtherWindows, Qt.AlignmentFlag.AlignLeft)
         displayLayout.addRow(self._overlayScreen.accessibleName(), self._overlayScreen)
+        displayLayout.addRow(
+            self._idleDetectionEnabled.accessibleName(), self._idleDetectionEnabled
+        )
+        displayLayout.setAlignment(self._idleDetectionEnabled, Qt.AlignmentFlag.AlignLeft)
 
         self._appRules = AppRulesEditor(appSettings, content)
         serverStatus = SettingsStatus(serverUrl, content)
@@ -244,5 +252,6 @@ class SettingsDialog(QDialog):
                 unlisted_app_action=self._appRules.unlistedAppAction(),
                 app_display_rules=self._appRules.appDisplayRules(),
                 overlay_screen_id=self._overlayScreen.currentData(),
+                idle_detection_enabled=self._idleDetectionEnabled.isChecked(),
             )
         )

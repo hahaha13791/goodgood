@@ -250,6 +250,11 @@ def test_request_now_starts_only_one_request_before_the_wait_ends(
             id="fullscreen",
         ),
         pytest.param(
+            lambda run: run.window.setForegroundState(ForegroundState(isInputIdle=True)),
+            lambda run: run.window.setForegroundState(ForegroundState()),
+            id="input-idle",
+        ),
+        pytest.param(
             lambda run: run.window.setForegroundState(
                 ForegroundState(executablePath=_BLOCKED_APP_PATH)
             ),
@@ -440,6 +445,33 @@ def test_disabling_display_invalidates_inflight_frames(
 
 
 @pytest.mark.parametrize("isPreparing", (False, True), ids=("news", "frames"))
+def test_input_idle_cancels_pending_work_and_retries_only_when_allowed(
+    runningSchedule: RunningSchedule, isPreparing: bool
+) -> None:
+    """자리 비움 중 취소한 응답은 무시하고 모든 표시 제한이 풀린 뒤 다시 조회한다."""
+    run = runningSchedule
+    if isPreparing:
+        run.news.finish(run.article)
+
+    run.window.setForegroundState(ForegroundState(isInputIdle=True))
+    assert run.news.cancellations == (0 if isPreparing else 1)
+    assert run.frames.cancellations == (1 if isPreparing else 0)
+    run.news.completed.emit(run.article)
+    run.frames.completed.emit(run.directory)
+    run.schedule._timer.timeout.emit()
+    run.schedule.requestNow()
+    assert run.news.requests == 1 and not run.news.isPending
+    assert not run.frames.isPending and not run.schedule._timer.isActive()
+    assert run.window.overlayWindow.isHidden() and not run.events.events
+
+    run.window.setForegroundState(ForegroundState(isFullscreen=True))
+    assert run.news.requests == 1 and not run.schedule.canRequestNow()
+    run.window.setForegroundState(ForegroundState())
+    assert run.news.requests == 2 and run.news.isPending
+    run.showArticle()
+
+
+@pytest.mark.parametrize("isPreparing", (False, True), ids=("news", "frames"))
 def test_stop_cancels_pending_work_and_ignores_late_results(
     runningSchedule: RunningSchedule, isPreparing: bool
 ) -> None:
@@ -546,6 +578,52 @@ def test_overlapping_app_and_fullscreen_restrictions_restore_only_after_both_cle
     assert run.news.requests == 1 and not run.events.events
 
     timeline.setCurrentTime(PRESENTATION_DURATION_MS)
+    assert run.events.events == [EventIn(id=run.article.id, event="shown")]
+
+
+@pytest.mark.parametrize(
+    "restriction",
+    (
+        pytest.param(ForegroundState(isFullscreen=True), id="fullscreen"),
+        pytest.param(ForegroundState(executablePath=_BLOCKED_APP_PATH), id="blocked-app"),
+    ),
+)
+def test_input_idle_restores_the_same_article_only_after_all_restrictions_clear(
+    appRuleSchedule: RunningSchedule,
+    hoverOverlay: Callable[[OverlayWindow], None],
+    restriction: ForegroundState,
+) -> None:
+    """자리 비움 중 노출을 멈추고 다른 제한까지 해제한 뒤 같은 기사를 이어서 표시한다."""
+    run = appRuleSchedule
+    window = run.window
+    run.showArticle()
+    timeline = window._presentation._timeline
+    timeline.setCurrentTime(PRESENTATION_DURATION_MS // 2)
+    hoverOverlay(window.overlayWindow)
+    assert window.newsCard.isVisible()
+
+    window.setForegroundState(ForegroundState(isInputIdle=True))
+    assert window.overlayWindow.isHidden() and window.newsCard.isHidden()
+    assert timeline.state() == QAbstractAnimation.State.Paused
+    assert not run.schedule._timer.isActive() and not run.events.events
+
+    combined = replace(restriction, isInputIdle=True)
+    window.setForegroundState(combined)
+    window.setForegroundState(ForegroundState(isInputIdle=True))
+    assert window.overlayWindow.isHidden() and not window.canRequestNews()
+    window.setForegroundState(combined)
+    window.setForegroundState(restriction)
+    assert window.overlayWindow.isHidden() and not window.canRequestNews()
+    assert run.news.requests == 1 and not run.events.events
+
+    window.setForegroundState(ForegroundState())
+    assert window.overlayWindow.isVisible() and run.news.requests == 1
+    assert timeline.currentTime() == PRESENTATION_DURATION_MS // 2
+    assert timeline.state() == QAbstractAnimation.State.Running
+    assert not run.events.events
+
+    window.dismissOverlay()
+    assert window.overlayWindow.isHidden() and run.schedule._timer.isActive()
     assert run.events.events == [EventIn(id=run.article.id, event="shown")]
 
 

@@ -35,6 +35,7 @@ class MainWindow(QMainWindow):
     """뉴스 시각화 앱의 메인 창."""
 
     overlayControlsChanged = Signal()
+    idleDetectionEnabledChanged = Signal(bool)
     newsDisplayEnded = Signal(object, bool)
     newsArticleOpened = Signal(object)
     # 실제로 표시한 기사의 로컬 기록을 저장했을 때 알린다.
@@ -196,10 +197,12 @@ class MainWindow(QMainWindow):
 
     @Slot(object)
     def setForegroundState(self, state: ForegroundState) -> None:
-        """전면 앱과 전체화면 상태를 적용한다."""
+        """전면 앱, 전체화면과 자리 비움 상태를 적용한다."""
         if state.isOwnWindow:
-            # 설정에 포커스가 와도 직전 앱에 적용한 자동 숨김은 유지한다.
-            return
+            # 앱 자체 창이 앞에 있어도 세션의 자리 비움은 계속 반영한다.
+            if state.isInputIdle == self._foregroundState.isInputIdle:
+                return
+            state = replace(self._foregroundState, isInputIdle=state.isInputIdle)
         self._foregroundState = state
         self._syncOverlayRestrictions()
 
@@ -211,6 +214,7 @@ class MainWindow(QMainWindow):
             isFullscreen=state.isFullscreen,
             isAppBlocked=isAppBlocked,
             isOverlayVisible=self._overlayWindow.isVisible(),
+            isInputIdle=self._appSettings.idle_detection_enabled and state.isInputIdle,
         )
         if self._dnd.canShowOverlay() and self._hasPendingInitialOverlay:
             self._hasPendingInitialOverlay = False
@@ -332,6 +336,8 @@ class MainWindow(QMainWindow):
         if previousSettings.show_over_other_windows != settings.show_over_other_windows:
             self._setShowOverOtherWindows(settings.show_over_other_windows)
         self._presentation.setScreenId(settings.overlay_screen_id)
+        if previousSettings.idle_detection_enabled != settings.idle_detection_enabled:
+            self.idleDetectionEnabledChanged.emit(settings.idle_detection_enabled)
         self._syncOverlayRestrictions()
         dialog.accept()
 
